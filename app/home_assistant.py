@@ -1,15 +1,18 @@
-"""Home Assistant presence lookup for the display presence gate.
+"""Home Assistant lookups: presence gate, media_player poster, turntable track.
 
-Used by the status decision path to decide whether anyone is home. Everything
-here fails open: any missing config, timeout, or HTTP error yields ``None``
-("unknown"), and the caller treats unknown as "do not gate" so HA downtime can
-never freeze the display.
+Used by the status decision path to decide whether anyone is home, and by the
+``now_playing`` / ``turntable`` modes to learn what is currently playing.
+Everything here fails open: any missing config, timeout, or HTTP error yields
+``None`` ("unknown"), and the caller treats unknown as "do not gate" / "hold the
+display" so HA downtime can never freeze or blank the panel.
 """
 
 from __future__ import annotations
 
 import logging
-from typing import Optional
+import re
+from dataclasses import dataclass
+from typing import Any, Optional
 from urllib.parse import urlparse
 
 import httpx
@@ -26,6 +29,60 @@ _ACTIVE_STATES = {"playing", "paused", "buffering", "on"}
 
 #: A little longer than presence: we are downloading the actual artwork.
 _POSTER_TIMEOUT_SECONDS = 20.0
+
+#: Placeholder values HA / shazam2mqtt use for "no data" (the bridge really does
+#: publish the literal string "Unknown", e.g. on apple_music_url).
+_EMPTY_VALUES = {"", "unknown", "unavailable", "none", "null", "n/a", "-"}
+
+
+def _clean(value: Any) -> Optional[str]:
+    """Normalize an HA attribute into a real string, or ``None`` if empty."""
+    if value is None:
+        return None
+    text = str(value).strip()
+    return None if text.lower() in _EMPTY_VALUES else text
+
+
+def _meta_get(metadata: Any, *names: str) -> Optional[str]:
+    """Case-insensitive lookup in the Shazam ``metadata`` attribute dict."""
+    if not isinstance(metadata, dict):
+        return None
+    lowered = {str(key).strip().lower(): value for key, value in metadata.items()}
+    for name in names:
+        found = _clean(lowered.get(name.lower()))
+        if found:
+            return found
+    return None
+
+
+def _year_from(value: Optional[str]) -> Optional[str]:
+    """First 4-digit year in a release string (``'1959'``, ``'1959-08-17'``)."""
+    if not value:
+        return None
+    match = re.search(r"(\d{4})", value)
+    return match.group(1) if match else None
+
+
+@dataclass
+class TurntableTrack:
+    """A track recognized from the turntable by shazam2mqtt."""
+
+    title: str
+    artist: Optional[str] = None
+    album: Optional[str] = None
+    year: Optional[str] = None
+    label: Optional[str] = None
+    genre: Optional[str] = None
+    #: Shazam's own cover art (Apple ``mzstatic``); the starting point for
+    #: :func:`app.artwork.resolve_cover`, not necessarily the art we display.
+    artwork_url: Optional[str] = None
+
+    @property
+    def signature(self) -> str:
+        """Stable identity of the recognized track, for render dedupe."""
+        return "|".join(
+            part for part in (self.artist, self.title, self.album) if part
+        )
 
 
 async def anyone_home(http: httpx.AsyncClient, settings: Settings) -> Optional[bool]:
@@ -119,25 +176,126 @@ async def media_player_poster(
     if state not in _ACTIVE_STATES or not picture:
         return None
 
-    # Build the artwork URL and decide whether to send the HA token. Only attach
-    # the bearer header when the artwork lives on the HA host; absolute external
-    # URLs (e.g. TMDB) must never receive our token.
-    picture = str(picture)
-    if picture.startswith("http://") or picture.startswith("https://"):
-        art_url = picture
-        same_host = urlparse(picture).netloc == urlparse(base).netloc
-    else:
-        art_url = f"{base}/{picture.lstrip('/')}"
-        same_host = True
-    art_headers = headers if same_host else None
-
-    try:
-        img = await http.get(
-            art_url, headers=art_headers, timeout=_POSTER_TIMEOUT_SECONDS
-        )
-        img.raise_for_status()
-    except Exception as exc:
-        logger.warning("now playing: artwork fetch failed: %s", exc)
+    data = await download_art(http, str(picture), base=base, headers=headers)
+    if data is None:
         return None
 
-    return img.content, _poster_signature(attrs)
+    return data, _poster_signature(attrs)
+
+
+async def download_art(
+    http: httpx.AsyncClient,
+    url: str,
+    *,
+    base: str,
+    headers: Optional[dict] = None,
+) -> Optional[bytes]:
+    """Download artwork, sending the HA bearer only to same-host URLs.
+
+    Relative paths are resolved against the HA base. Absolute external URLs
+    (TMDB posters, Apple ``mzstatic`` covers) must never receive our token, so
+    the auth header is dropped for them. Returns ``None`` on any error.
+    """
+    if url.startswith("http://") or url.startswith("https://"):
+        art_url = url
+        same_host = urlparse(url).netloc == urlparse(base).netloc
+    else:
+        art_url = f"{base}/{url.lstrip('/')}"
+        same_host = True
+
+    try:
+        resp = await http.get(
+            art_url,
+            headers=headers if same_host else None,
+            timeout=_POSTER_TIMEOUT_SECONDS,
+        )
+        resp.raise_for_status()
+        return resp.content
+    except Exception as exc:
+        logger.warning("artwork fetch failed (%s): %s", art_url, exc)
+        return None
+
+
+async def _fetch_state(
+    http: httpx.AsyncClient, base: str, headers: dict, entity_id: str
+) -> Optional[dict]:
+    """GET one HA entity state, or ``None`` when it cannot be read."""
+    try:
+        resp = await http.get(
+            f"{base}/api/states/{entity_id}",
+            headers=headers,
+            timeout=_TIMEOUT_SECONDS,
+        )
+        resp.raise_for_status()
+        return resp.json()
+    except Exception as exc:
+        logger.warning("state fetch failed for %s: %s", entity_id, exc)
+        return None
+
+
+async def turntable_now_playing(
+    http: httpx.AsyncClient, settings: Settings
+) -> Optional[TurntableTrack]:
+    """The track currently recognized from the turntable, or ``None``.
+
+    Reads the shazam2mqtt ``now_playing`` sensor (title / artist / artwork_url /
+    genres, plus a nested ``metadata`` dict carrying Album / Label / Released).
+    Returns ``None`` -- meaning "hold the current frame" -- when unconfigured,
+    when HA is unreachable, when no record is spinning, or when the match is
+    below ``turntable_min_confidence``.
+    """
+    if not settings.turntable_configured:
+        return None
+
+    base = settings.home_assistant_url.rstrip("/")
+    headers = {"Authorization": f"Bearer {settings.home_assistant_token}"}
+
+    # Playing gate. The dedicated status sensor is the reliable signal (the
+    # now_playing sensor keeps showing the last match after a side ends). If it
+    # is not configured or unreadable, fall back to the now_playing state below.
+    if settings.turntable_status_entity:
+        status = await _fetch_state(
+            http, base, headers, settings.turntable_status_entity
+        )
+        if status is not None:
+            if str(status.get("state", "")).strip().lower() != "playing":
+                return None
+
+    payload = await _fetch_state(http, base, headers, settings.turntable_entity)
+    if payload is None:
+        return None
+
+    state = _clean(payload.get("state"))
+    attrs = payload.get("attributes", {}) or {}
+    if state is None:
+        return None  # nothing recognized (idle / unknown / unavailable)
+
+    # Shazam counts corroborating matches; a low count is likely a misfire.
+    if settings.turntable_min_confidence > 0:
+        try:
+            confidence = int(float(str(attrs.get("confidence"))))
+        except (TypeError, ValueError):
+            confidence = 0
+        if confidence < settings.turntable_min_confidence:
+            return None
+
+    title = _clean(attrs.get("title"))
+    artist = _clean(attrs.get("artist"))
+    if not title:
+        # Fall back to the state string, which the bridge formats as
+        # "Title — Artist" (em dash).
+        parts = re.split(r"\s+[—–-]\s+", state, maxsplit=1)
+        title = parts[0].strip() or state
+        if not artist and len(parts) == 2:
+            artist = parts[1].strip()
+
+    metadata = attrs.get("metadata")
+    return TurntableTrack(
+        title=title,
+        artist=artist,
+        album=_meta_get(metadata, "album"),
+        year=_year_from(_meta_get(metadata, "released", "release date", "year")),
+        label=_meta_get(metadata, "label"),
+        genre=_clean(attrs.get("genres")),
+        artwork_url=_clean(attrs.get("artwork_url")),
+    )

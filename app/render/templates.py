@@ -69,6 +69,11 @@ def _collage_css() -> str:
     return (_TEMPLATES_DIR / "collage.css").read_text(encoding="utf-8")
 
 
+@lru_cache
+def _turntable_css() -> str:
+    return (_TEMPLATES_DIR / "turntable.css").read_text(encoding="utf-8")
+
+
 # Mosaic layouts keyed by tile count, each a LIST of interchangeable variants so
 # the arrangement changes between renders (not the same pattern every time). A
 # cell is ``(col, cspan, row, rspan)`` on a ``cols x rows`` grid; the cells tile
@@ -588,4 +593,36 @@ def render_weather_html(data: dict) -> str:
         now_frac_pct=round(now_frac * 100, 1),
         footer_right=datetime.now().strftime("%Y-%m-%d %H:%M"),
         **data,
+    )
+
+
+def render_turntable_html(
+    *,
+    title: str,
+    artist: Optional[str] = None,
+    album: Optional[str] = None,
+    year: Optional[str] = None,
+    label: Optional[str] = None,
+    genre: Optional[str] = None,
+    cover_uri: Optional[str] = None,
+) -> str:
+    """Render the "Now spinning" card for a track read off the turntable.
+
+    ``cover_uri`` is a data URI for the resolved album art (see
+    :func:`app.artwork.resolve_cover`); without one the sleeve area falls back
+    to a captioned placeholder. Unlike the other cards this template does not
+    layer on ``base.css`` -- it is sized viewport-relative so the same layout
+    serves both the M5 and E1004 panels.
+    """
+    footer_left = " · ".join(part for part in (label, genre) if part)
+    template = _env().get_template("turntable.html")
+    return template.render(
+        turntable_css=_turntable_css(),
+        title=title,
+        artist=artist,
+        album=album,
+        year=year,
+        cover_uri=cover_uri,
+        footer_left=footer_left,
+        footer_right=datetime.now().strftime("%Y-%m-%d %H:%M"),
     )

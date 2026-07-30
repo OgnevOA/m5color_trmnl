@@ -1,0 +1,221 @@
+/* "Now spinning" card for the turntable mode.
+
+   Standalone (not layered on base.css, which pins itself to 400x600) so the one
+   layout serves both the M5 (400x600) and the E1004 (1200x1600). Sizes are
+   viewport-relative: the cover uses min(vw, vh) so it stays large without
+   overflowing the shorter-per-width E1004 frame, and type uses vmin.
+
+   Flat Spectra-6 palette: black on white, with red reserved for the record
+   label and the "now spinning" dot. */
+
+* {
+  margin: 0;
+  padding: 0;
+  box-sizing: border-box;
+}
+
+html,
+body {
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+}
+
+body {
+  font-family: "DejaVu Sans", "Liberation Sans", Arial, sans-serif;
+  background: #ffffff;
+  color: #000000;
+  -webkit-font-smoothing: none;
+}
+
+.tt-page {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  padding: 4vmin 5vmin 3.4vmin;
+}
+
+/* Header ------------------------------------------------------------------ */
+.tt-head {
+  width: 100%;
+  display: flex;
+  align-items: center;
+  gap: 1.6vmin;
+  border-bottom: 0.7vmin solid #000000;
+  padding-bottom: 1.6vmin;
+  flex: none;
+}
+
+.tt-dot {
+  width: 2.4vmin;
+  height: 2.4vmin;
+  border-radius: 50%;
+  background: #dc1e1e;
+  border: 0.35vmin solid #000000;
+  flex: none;
+}
+
+.tt-kicker {
+  font-size: 3.1vmin;
+  font-weight: 800;
+  text-transform: uppercase;
+  letter-spacing: 0.45vmin;
+}
+
+/* Cover + vinyl disc ------------------------------------------------------ */
+.tt-stage {
+  flex: 1;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  width: 100%;
+  min-height: 0;
+}
+
+/* Sized off both axes so the square cover never outgrows the frame: the
+   E1004 is relatively shorter per unit width than the M5, so a width-only
+   rule would overflow it vertically. Nudged left to optically re-center the
+   cover+disc pair, since the disc peeks out to the right. */
+.tt-art {
+  position: relative;
+  width: min(76vw, 58vh);
+  height: min(76vw, 58vh);
+  flex: none;
+  transform: translateX(-6%);
+}
+
+.tt-disc {
+  position: absolute;
+  inset: 0;
+  border-radius: 50%;
+  transform: translateX(16%);
+  border: 0.4vmin solid #000000;
+  /* Concentric grooves; dithers to a believable black vinyl sheen. */
+  background:
+    repeating-radial-gradient(
+      circle at 50% 50%,
+      #171717 0 0.9%,
+      #333333 0.9% 1.7%
+    ),
+    #171717;
+}
+
+/* Record label */
+.tt-disc::before {
+  content: "";
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: 34%;
+  height: 34%;
+  margin: -17% 0 0 -17%;
+  border-radius: 50%;
+  background: #dc1e1e;
+  border: 0.35vmin solid #000000;
+}
+
+/* Spindle hole */
+.tt-disc::after {
+  content: "";
+  position: absolute;
+  left: 50%;
+  top: 50%;
+  width: 5%;
+  height: 5%;
+  margin: -2.5% 0 0 -2.5%;
+  border-radius: 50%;
+  background: #ffffff;
+  border: 0.25vmin solid #000000;
+}
+
+/* Sleeve scans are rarely square (1425x1416 is typical) and often carry
+   borders, so fill the square and crop rather than letterbox. */
+.tt-cover {
+  position: relative;
+  z-index: 1;
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  background: #ffffff;
+  border: 0.55vmin solid #000000;
+}
+
+.tt-cover-empty {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  text-align: center;
+  padding: 4vmin;
+  font-size: 3.4vmin;
+  font-weight: 700;
+  color: #444444;
+}
+
+/* Track details ----------------------------------------------------------- */
+.tt-meta {
+  width: 100%;
+  text-align: center;
+  flex: none;
+  margin-top: 2.6vmin;
+}
+
+.tt-title {
+  font-size: 5.6vmin;
+  font-weight: 800;
+  line-height: 1.12;
+  overflow: hidden;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  word-wrap: break-word;
+  overflow-wrap: anywhere;
+}
+
+.tt-artist {
+  font-size: 4.2vmin;
+  font-weight: 600;
+  margin-top: 0.9vmin;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.tt-album {
+  font-size: 3vmin;
+  font-weight: 600;
+  color: #1f50c8;
+  margin-top: 1.3vmin;
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}
+
+.tt-sep {
+  color: #000000;
+}
+
+/* Footer ------------------------------------------------------------------ */
+.tt-foot {
+  width: 100%;
+  flex: none;
+  display: flex;
+  justify-content: space-between;
+  gap: 2vmin;
+  margin-top: 2.4vmin;
+  border-top: 0.35vmin solid #000000;
+  padding-top: 1.4vmin;
+  font-size: 2.5vmin;
+  font-weight: 600;
+  color: #555555;
+  text-transform: uppercase;
+  letter-spacing: 0.15vmin;
+}
+
+.tt-foot span {
+  overflow: hidden;
+  white-space: nowrap;
+  text-overflow: ellipsis;
+}

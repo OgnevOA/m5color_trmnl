@@ -1,0 +1,43 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <style>
+      {{ turntable_css | safe }}
+    </style>
+  </head>
+  <body>
+    <div class="tt-page">
+      <div class="tt-head">
+        <span class="tt-dot"></span>
+        <span class="tt-kicker">Now Spinning</span>
+      </div>
+
+      <div class="tt-stage">
+        <div class="tt-art">
+          <div class="tt-disc"></div>
+          {% if cover_uri %}
+          <img class="tt-cover" src="{{ cover_uri }}" alt="{{ album or title }}" />
+          {% else %}
+          <div class="tt-cover tt-cover-empty"><span>{{ album or title }}</span></div>
+          {% endif %}
+        </div>
+      </div>
+
+      <div class="tt-meta">
+        <div class="tt-title">{{ title }}</div>
+        {% if artist %}<div class="tt-artist">{{ artist }}</div>{% endif %}
+        {% if album or year %}
+        <div class="tt-album">
+          {{ album }}{% if album and year %} <span class="tt-sep">&middot;</span> {% endif %}{{ year }}
+        </div>
+        {% endif %}
+      </div>
+
+      <div class="tt-foot">
+        <span>{{ footer_left }}</span>
+        <span>{{ footer_right }}</span>
+      </div>
+    </div>
+  </body>
+</html>

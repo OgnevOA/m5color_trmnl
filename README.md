@@ -286,13 +286,51 @@ against that device's stack).
 Sending a plain text message displays that text. Sending a photo displays the
 image (cropped/resized to 400x600).
 
-Built-in modes: `plain_text`, `image`, `random_friends_quote`, `random_xkcd`,
-`favorites` (replays a random picture you starred in the web panel), and the
-artist modes `van_gogh`, `monet`, `caravaggio`, `klimt` (each a random,
-portrait-first public-domain painting by that artist via Wikidata/Commons)
-(plus a placeholder for unknown modes). The mode interface in
-`app/modes/base.py` makes adding new modes (weather, calendar, now_playing,
-...) straightforward.
+Built-in modes: `plain_text`, `image`, `qr_code`, `weather`, `now_playing`,
+`turntable` (what's spinning on the record player, see below),
+`random_friends_quote`, `random_office_quote`, `random_scrubs_quote`,
+`random_xkcd`, `favorites` (replays a random picture you starred in the web
+panel), and the artist modes `van_gogh`, `monet`, `caravaggio`, `klimt` (each a
+random, portrait-first public-domain painting by that artist via
+Wikidata/Commons) (plus a placeholder for unknown modes). The mode interface in
+`app/modes/base.py` makes adding new modes straightforward.
+
+### Turntable ("Now Spinning")
+
+`/mode turntable` shows whatever record is currently on the platter. It expects a
+`shazam2mqtt` bridge listening to the turntable's audio capture (via a USB audio
+interface) and publishing recognized tracks into Home Assistant; the mode then
+renders a card with the album cover, track, artist, album and year. It reuses
+`HOME_ASSISTANT_URL` / `HOME_ASSISTANT_TOKEN`, and the entity defaults match what
+that bridge creates, so a standard setup needs no extra configuration:
+
+| Variable | Default | Description |
+| --- | --- | --- |
+| `TURNTABLE_ENTITY` | `sensor.turntable_shazam_now_playing` | Sensor carrying `title` / `artist` / `artwork_url` / `genres` plus a nested `metadata` dict (Album / Label / Released). |
+| `TURNTABLE_STATUS_ENTITY` | `sensor.turntable_shazam_status` | "Is a record spinning" signal (`playing`). Blank it to instead treat any non-empty `now_playing` state as spinning. |
+| `TURNTABLE_MIN_CONFIDENCE` | `0` | Drop matches corroborated fewer than N times (0 accepts every match). |
+| `TURNTABLE_COVER_LOOKUP` | `true` | Allow the keyless cover lookups below; `false` restricts covers to Shazam's own Apple artwork. |
+
+Nothing spinning (or the same track still playing) returns no content, so the
+panel simply holds its current frame instead of reflashing every wake.
+
+**Cover art.** Shazam supplies a 400x400 Apple thumbnail whose master often caps
+around 600x600 - fine for the M5's 400x600 panel, soft on the E1004's 1200x1600.
+`app/artwork.py` resolves the best cover it can, preferring a scan of the actual
+sleeve, and stops at the first candidate large enough for the panel:
+
+1. **Cover Art Archive**, found through a MusicBrainz release-group search - real
+   sleeve scans (often 1400px+), no API key. Preferred outright, not just when
+   it is the largest.
+2. **Apple** `artwork_url` with its trailing size segment rewritten upward - free,
+   since we already hold the URL.
+3. **Deezer** `cover_xl` (1000x1000), no API key; last because its fuzzy search
+   can land on a different edition.
+
+If none reaches the target the largest candidate found is used, so artwork
+trouble never costs you a frame. Results are cached per artist+album (including
+a negative marker for albums the archive has no art for), so a side that
+re-recognizes every few minutes costs one lookup rather than one per wake.
 
 ### Artwork info overlay
 

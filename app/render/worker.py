@@ -24,6 +24,7 @@ from ..db import Database
 from ..models import QueueItem, QueueItemKind
 from ..modes.artist import ArtistMode
 from ..modes.registry import PHOTO_COLLAGE_MODE, get_mode
+from ..modes.turntable import TurntableMode
 from . import e1004, image_ops, overlay
 from .browser import BrowserRenderer
 from .templates import render_overlay_html, render_text_html
@@ -253,17 +254,18 @@ class PreRenderWorker:
         # exact panel palette (the outlined overlay text stays crisp).
         return image_ops.dither_to_device_png(screenshot, fit_mode="cover")
 
-    def _is_collage_item(self, item: QueueItem) -> bool:
-        """Whether an html item is a continuous-tone mosaic (dither, not flat).
+    def _is_picture_html(self, item: QueueItem) -> bool:
+        """Whether an html item is picture-like (dither it, not the flat path).
 
-        Two sources produce collage html: an artist mode's ``generate_collage``
-        (mode_name is that artist mode) and a user photo album (mode_name is the
-        ``PHOTO_COLLAGE_MODE`` marker). Artist modes' ``generate`` only ever
-        return image/text, so html from an artist mode is always a collage.
+        Three sources produce such html: an artist mode's ``generate_collage``
+        (mode_name is that artist mode), a user photo album (mode_name is the
+        ``PHOTO_COLLAGE_MODE`` marker), and the turntable card, which is mostly
+        album cover art. Artist modes' ``generate`` only ever return
+        image/text, so html from an artist mode is always a collage.
         """
         if item.kind != QueueItemKind.html or not item.mode_name:
             return False
-        if item.mode_name == PHOTO_COLLAGE_MODE:
+        if item.mode_name in (PHOTO_COLLAGE_MODE, TurntableMode.name):
             return True
         return isinstance(get_mode(item.mode_name), ArtistMode)
 
@@ -277,21 +279,22 @@ class PreRenderWorker:
                 body=item.text_content or "",
                 title=item.title or "Message",
             )
-        collage = self._is_collage_item(item)
+        picture = self._is_picture_html(item)
         if self._is_e1004:
             screenshot = await self._renderer.render_html(
                 html, width=e1004.E1004_WIDTH, height=e1004.E1004_HEIGHT
             )
-            # A collage is an overlay-free picture -> keep its screenshot as the
-            # favoritable clean copy; flat cards (text/QR/weather) aren't pictures.
-            clean = screenshot if collage else None
+            # A collage / cover card is an overlay-free picture -> keep its
+            # screenshot as the favoritable clean copy; flat cards (text/QR/
+            # weather) aren't pictures.
+            clean = screenshot if picture else None
             return e1004.render_e1004_frame(screenshot), clean
         screenshot = await self._renderer.render_html(html)
-        clean = screenshot if collage else None
-        if collage:
-            # A collage is continuous-tone artwork: FS-dither it to the exact
-            # panel palette (like photos), not the flat-card nearest-color path,
-            # so the paintings don't band.
+        clean = screenshot if picture else None
+        if picture:
+            # Continuous-tone artwork: FS-dither it to the exact panel palette
+            # (like photos), not the flat-card nearest-color path, so the
+            # paintings and album covers don't band.
             return image_ops.dither_to_device_png(screenshot, fit_mode="cover"), clean
         # Send the screenshot as smooth RGB; the device maps it to the panel
         # palette. Flat cards (quotes/QR/weather) use the "fastest" nearest-color

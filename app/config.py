@@ -115,6 +115,24 @@ class Settings(BaseSettings):
     # full-screen poster (e.g. media_player.gostinaia). Reuses the HA url/token.
     home_assistant_media_player_entity: str = ""
 
+    # "Turntable" mode: a shazam2mqtt bridge recognizing whatever is on the
+    # record player and publishing it to Home Assistant. Reuses the HA
+    # url/token; the defaults match the entities that bridge creates, so a
+    # standard setup needs no extra configuration.
+    #   * turntable_entity carries title/artist/artwork_url/genres plus a
+    #     nested metadata dict (Album / Label / Released).
+    #   * turntable_status_entity is the "is a record spinning" signal; the
+    #     now_playing sensor keeps showing the last match after a side ends.
+    #     Blank it to fall back to detecting a non-empty now_playing state.
+    #   * turntable_min_confidence drops matches corroborated fewer than N
+    #     times (0 = accept every match).
+    #   * turntable_cover_lookup allows the keyless Cover Art Archive / Deezer
+    #     cover lookups; false restricts covers to Shazam's Apple artwork.
+    turntable_entity: str = "sensor.turntable_shazam_now_playing"
+    turntable_status_entity: str = "sensor.turntable_shazam_status"
+    turntable_min_confidence: int = 0
+    turntable_cover_lookup: bool = True
+
     @field_validator("telegram_allowed_user_ids")
     @classmethod
     def _strip_user_ids(cls, value: str) -> str:
@@ -157,6 +175,15 @@ class Settings(BaseSettings):
             self.home_assistant_url
             and self.home_assistant_token
             and self.home_assistant_media_player_entity
+        )
+
+    @property
+    def turntable_configured(self) -> bool:
+        """Whether the Turntable mode has everything it needs to run."""
+        return bool(
+            self.home_assistant_url
+            and self.home_assistant_token
+            and self.turntable_entity
         )
 
     @property

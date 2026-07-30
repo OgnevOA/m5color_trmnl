@@ -18,6 +18,7 @@ from .random_friends_quote import RandomFriendsQuoteMode
 from .random_office_quote import RandomOfficeQuoteMode
 from .random_scrubs_quote import RandomScrubsQuoteMode
 from .random_xkcd import RandomXkcdMode
+from .turntable import TurntableMode
 from .weather import WeatherMode
 
 _MODE_CLASSES: dict[str, type[Mode]] = {
@@ -26,6 +27,7 @@ _MODE_CLASSES: dict[str, type[Mode]] = {
     QrCodeMode.name: QrCodeMode,
     WeatherMode.name: WeatherMode,
     NowPlayingMode.name: NowPlayingMode,
+    TurntableMode.name: TurntableMode,
     RandomFriendsQuoteMode.name: RandomFriendsQuoteMode,
     RandomOfficeQuoteMode.name: RandomOfficeQuoteMode,
     RandomScrubsQuoteMode.name: RandomScrubsQuoteMode,
