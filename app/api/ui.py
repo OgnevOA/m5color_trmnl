@@ -206,6 +206,13 @@ async def music_stats(
     return JSONResponse(await music.stats(days=days))
 
 
+@router.get("/music/records")
+async def music_records(request: Request) -> JSONResponse:
+    """All-time odometer and personal bests, independent of the range filter."""
+    music = _music(request)
+    return JSONResponse(await music.records())
+
+
 @router.get("/music/cover/{cover_id}.jpg")
 async def music_cover(request: Request, cover_id: str) -> Response:
     """Cached album art. 404 while a cover is still unresolved."""

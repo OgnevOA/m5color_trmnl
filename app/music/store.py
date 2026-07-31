@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import hashlib
 import logging
+import math
 from dataclasses import dataclass, field
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -67,6 +68,24 @@ MIN_SESSION_SECONDS = 150
 #: playing". The bridge re-recognizes every few minutes; beyond this the record
 #: has almost certainly stopped.
 NOW_PLAYING_STALE_SECONDS = 8 * 60
+
+# --- Stylus odometer -------------------------------------------------------
+# The groove is one long spiral, and its pitch is minuscule next to its
+# circumference, so per revolution the stylus traces very nearly a circle at the
+# mean radius. Bounds are the RIAA's recorded band for a 12" LP: 11.5" maximum
+# and 4.75" minimum recorded diameter.
+_LP_OUTER_RADIUS_M = 0.146
+_LP_INNER_RADIUS_M = 0.060
+_LP_RPM = 100 / 3  # 33 1/3
+
+#: Groove metres traced per second of playback: about 21.6 m per minute, which
+#: puts a 20-minute side at ~430 m -- the length usually quoted for an LP side.
+#: Assumes a collection of 12" records at 33 1/3 rpm throughout; 45s and 7"
+#: singles trace a longer and a shorter groove respectively, so a shelf with
+#: many of those will read a little low.
+STYLUS_METRES_PER_SECOND = (
+    2 * math.pi * ((_LP_OUTER_RADIUS_M + _LP_INNER_RADIUS_M) / 2) * _LP_RPM / 60
+)
 
 
 def _utc(value: datetime) -> str:
@@ -177,6 +196,62 @@ class Session:
             "track_count": len(self.tracks),
             "tracks": [track.to_dict() for track in self.tracks],
         }
+
+
+@dataclass
+class Listening:
+    """An unbroken run of records: one sitting, however many albums it took."""
+
+    spins: list[Session] = field(default_factory=list)
+
+    @property
+    def started_at(self) -> datetime:
+        return self.spins[0].started_at
+
+    @property
+    def ended_at(self) -> datetime:
+        return self.spins[-1].ended_at
+
+    @property
+    def duration_seconds(self) -> int:
+        span = int((self.ended_at - self.started_at).total_seconds())
+        return max(span, MIN_SESSION_SECONDS)
+
+    def to_dict(self) -> dict:
+        return {
+            "started_at": self.started_at.isoformat(),
+            "ended_at": self.ended_at.isoformat(),
+            "duration_seconds": self.duration_seconds,
+            "album_count": len(self.spins),
+            "track_count": sum(len(spin.tracks) for spin in self.spins),
+            "albums": [
+                {
+                    "album": spin.album,
+                    "artist": spin.artist,
+                    "cover_id": spin.cover_id,
+                }
+                for spin in self.spins
+            ],
+        }
+
+
+def group_listening(sessions: list[Session], gap_minutes: int) -> list[Listening]:
+    """Group album spins into sittings, split by any real break.
+
+    A larger tolerance than the album gap by design: swapping the record,
+    choosing the next one and topping up a drink is still the same evening, and
+    the measured gap overstates the real one anyway (Shazam usually gives up
+    somewhere before the run-out groove).
+    """
+    gap = timedelta(minutes=gap_minutes)
+    runs: list[Listening] = []
+    for session in sessions:
+        current = runs[-1] if runs else None
+        if current is not None and session.started_at - current.ended_at <= gap:
+            current.spins.append(session)
+            continue
+        runs.append(Listening(spins=[session]))
+    return runs
 
 
 def _same_record(a: Session, b: Session) -> bool:
@@ -308,12 +383,14 @@ class MusicHistory:
         *,
         gap_minutes: int = 15,
         misfire_tracks: int = 0,
+        session_gap_minutes: int = 30,
         timezone_name: str = "UTC",
     ) -> None:
         self._db = db
         self._covers_dir = Path(covers_dir)
         self._gap_minutes = gap_minutes
         self._misfire_tracks = misfire_tracks
+        self._session_gap_minutes = session_gap_minutes
         try:
             self._tz = ZoneInfo(timezone_name)
         except Exception:
@@ -567,4 +644,29 @@ class MusicHistory:
             "per_day": days_series,
             "top_artists": top_artists[:8],
             "top_albums": top_albums[:12],
+        }
+
+    async def records(self) -> dict:
+        """All-time figures: the odometer and the personal bests.
+
+        Deliberately not windowed like :meth:`stats` -- a stylus odometer that
+        reset when you changed the date filter would be no odometer at all, and
+        a longest sitting is only interesting as a record that stands.
+        """
+        rows = await self._db.fetchall(
+            "SELECT * FROM plays ORDER BY started_at ASC, id ASC"
+        )
+        plays = [self._row_to_play(row) for row in rows]
+        sessions = group_sessions(plays, self._gap_minutes, self._misfire_tracks)
+        runs = group_listening(sessions, self._session_gap_minutes)
+
+        listening_seconds = sum(session.duration_seconds for session in sessions)
+        longest = max(runs, key=lambda run: run.duration_seconds, default=None)
+        return {
+            "spins": len(sessions),
+            "tracks": len(plays),
+            "listening_seconds": listening_seconds,
+            "stylus_metres": listening_seconds * STYLUS_METRES_PER_SECOND,
+            "since": plays[0].started_at.isoformat() if plays else None,
+            "longest_session": longest.to_dict() if longest else None,
         }

@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import {
   api,
+  type MusicRecords,
   type MusicStats,
   type NowPlaying,
   type Play,
@@ -9,8 +10,10 @@ import {
 import { Card, Stat, Segmented, Button, useLightbox } from "../ui";
 import { BarChart, Donut, Legend, PALETTE, type Slice } from "./charts";
 import {
+  calendarDate,
   dayHeading,
   dayKey,
+  distance,
   duration,
   hoursTotal,
   relativeTime,
@@ -57,7 +60,12 @@ function Cover({
 
   if (!coverId || failed) {
     return (
-      <div className={`${cls} cover-empty`} onClick={onClick} aria-label={alt}>
+      <div
+        className={`${cls} cover-empty`}
+        onClick={onClick}
+        aria-label={alt}
+        title={alt}
+      >
         <span>{alt.slice(0, 1).toUpperCase() || "?"}</span>
       </div>
     );
@@ -67,6 +75,7 @@ function Cover({
       className={cls}
       src={api.music.coverUrl(coverId)}
       alt={alt}
+      title={alt}
       loading="lazy"
       onError={() => setFailed(true)}
       onClick={onClick}
@@ -122,6 +131,78 @@ function NowSpinning({ now }: { now: NowPlaying | null }) {
           </div>
           {play.genre && <div className="now-genre">{play.genre}</div>}
         </div>
+      </div>
+    </Card>
+  );
+}
+
+/** All-time odometer and personal bests. Never scoped to the range filter. */
+function RecordsPanel({ records }: { records: MusicRecords }) {
+  const longest = records.longest_session;
+  const lightbox = useLightbox();
+  if (records.spins === 0) return null;
+
+  return (
+    <Card
+      title="All time"
+      trailing={
+        records.since && (
+          <span className="muted small">since {calendarDate(records.since)}</span>
+        )
+      }
+    >
+      <div className="grid stats-grid">
+        <Stat
+          value={distance(records.stylus_metres)}
+          label="Stylus travelled"
+          tone="accent"
+        />
+        <Stat
+          value={longest ? duration(longest.duration_seconds) : "-"}
+          label="Longest sitting"
+        />
+        <Stat value={records.spins} label="Albums spun" />
+        <Stat
+          value={hoursTotal(records.listening_seconds)}
+          label="Time (approx)"
+        />
+      </div>
+
+      {longest && (
+        <div className="longest">
+          <div className="longest-head">
+            {calendarDate(longest.started_at)} · {timeOfDay(longest.started_at)}
+            {" - "}
+            {timeOfDay(longest.ended_at)} · {longest.album_count}{" "}
+            {longest.album_count === 1 ? "album" : "albums"}
+          </div>
+          <div className="longest-covers">
+            {longest.albums.map((a, i) => {
+              const label = a.album ?? "Unknown";
+              return (
+                <Cover
+                  key={`${a.album}|${i}`}
+                  coverId={a.cover_id}
+                  alt={label}
+                  size="sm"
+                  onClick={
+                    a.cover_id
+                      ? () =>
+                          lightbox.open(
+                            api.music.coverUrl(a.cover_id!),
+                            `${label}${a.artist ? ` - ${a.artist}` : ""}`,
+                          )
+                      : undefined
+                  }
+                />
+              );
+            })}
+          </div>
+        </div>
+      )}
+
+      <div className="muted small stylus-note">
+        Groove length for 12" records at 33⅓ rpm - about 430 m a side.
       </div>
     </Card>
   );
@@ -322,6 +403,7 @@ export function Music() {
   const [view, setView] = useState<"albums" | "tracks">("albums");
   const [now, setNow] = useState<NowPlaying | null>(null);
   const [stats, setStats] = useState<MusicStats | null>(null);
+  const [records, setRecords] = useState<MusicRecords | null>(null);
   const [sessions, setSessions] = useState<SessionEntry[]>([]);
   const [plays, setPlays] = useState<Play[]>([]);
   const [loading, setLoading] = useState(false);
@@ -331,12 +413,14 @@ export function Music() {
     setLoading(true);
     setError(null);
     try {
-      const [s, sess, hist] = await Promise.all([
+      const [s, rec, sess, hist] = await Promise.all([
         api.music.stats(days),
+        api.music.records(),
         api.music.sessions(days),
         api.music.history(days),
       ]);
       setStats(s);
+      setRecords(rec);
       setSessions(sess);
       setPlays(hist);
     } catch (e) {
@@ -404,6 +488,11 @@ export function Music() {
   return (
     <div className="grid" style={{ gap: 16 }}>
       <NowSpinning now={now} />
+
+      {/* Above the range control on purpose: everything below it is windowed,
+          everything above it is not. An odometer that reset with the date
+          filter would be no odometer at all. */}
+      {records && <RecordsPanel records={records} />}
 
       <div className="section-title with-controls">
         <span>Listening history</span>

@@ -148,6 +148,11 @@ class Settings(BaseSettings):
     music_poll_seconds: int = 60
     music_play_gap_minutes: int = 15
     music_misfire_tracks: int = 2
+    #   * music_session_gap_minutes is the coarser one: what separates one
+    #     evening's listening from the next, for the longest-sitting record.
+    #     Larger than the album gap, since swapping records and picking the next
+    #     one is still the same sitting.
+    music_session_gap_minutes: int = 30
 
     # MQTT ingest for the listening history. Set mqtt_host to subscribe to the
     # shazam2mqtt bridge directly: the broker is where recognitions actually

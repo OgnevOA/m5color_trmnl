@@ -638,6 +638,9 @@ table.data tr:last-child td {
 .muted {
   color: var(--text-3);
 }
+.small {
+  font-size: 12px;
+}
 .mono {
   font-family: var(--mono);
 }
@@ -801,6 +804,26 @@ table.data tr:last-child td {
   .stats-grid {
     grid-template-columns: repeat(4, 1fr);
   }
+}
+
+/* The longest sitting, shown as its own run of sleeves under the stat tiles. */
+.longest {
+  margin-top: 16px;
+  padding-top: 14px;
+  border-top: 1px solid var(--stroke);
+}
+.longest-head {
+  font-size: 13px;
+  color: var(--text-2);
+  margin-bottom: 10px;
+}
+.longest-covers {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+.stylus-note {
+  margin-top: 12px;
 }
 
 .album-grid {

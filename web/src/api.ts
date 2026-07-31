@@ -157,6 +157,27 @@ export interface MusicStats {
   top_albums: TopAlbum[];
 }
 
+/** One unbroken sitting: however many records, with no real break between. */
+export interface LongestSession {
+  started_at: string;
+  ended_at: string;
+  duration_seconds: number;
+  album_count: number;
+  track_count: number;
+  albums: { album: string | null; artist: string | null; cover_id: string | null }[];
+}
+
+/** All-time figures, deliberately independent of the range filter. */
+export interface MusicRecords {
+  spins: number;
+  tracks: number;
+  listening_seconds: number;
+  /** Groove length traced by the stylus, in metres. */
+  stylus_metres: number;
+  since: string | null;
+  longest_session: LongestSession | null;
+}
+
 export class ApiError extends Error {}
 
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
@@ -246,6 +267,7 @@ export const api = {
         (r) => r.plays,
       ),
     stats: (days: number) => request<MusicStats>(`/music/stats?days=${days}`),
+    records: () => request<MusicRecords>("/music/records"),
     // Covers are immutable per album id, so this URL is deliberately stable
     // (no cache-buster) -- the browser should reuse them across renders.
     coverUrl: (coverId: string) => `${BASE}/music/cover/${coverId}.jpg`,

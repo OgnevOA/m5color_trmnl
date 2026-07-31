@@ -378,6 +378,7 @@ match as JSON on `<base>/now_playing/attributes` and a playing flag on
 | `MUSIC_POLL_SECONDS` | `60` | Poll interval for the Home Assistant fallback only. |
 | `MUSIC_PLAY_GAP_MINUTES` | `15` | Separates "still the same side" from "you put that record on again". |
 | `MUSIC_MISFIRE_TRACKS` | `2` | Stray mid-record matches folded back into the surrounding album. `0` disables. |
+| `MUSIC_SESSION_GAP_MINUTES` | `30` | Separates one sitting from the next, for the longest-session record. |
 
 **Albums, not tracks.** On vinyl the album is the unit of listening - you drop
 the needle and a side plays - so consecutive plays of the same record are
@@ -399,10 +400,25 @@ genuine record change (never sandwiched) alone. Corrected tracks are tagged
 "matched elsewhere" in the expanded spin, with Shazam's own answer in the
 tooltip.
 
+**All-time records.** Above the range control - deliberately outside it, since an
+odometer that reset with the date filter would be no odometer at all - sit two
+lifetime figures:
+
+* **Stylus travelled.** The groove is one continuous spiral whose pitch is
+  minuscule next to its circumference, so each revolution traces very nearly a
+  circle at the mean radius of the recorded band (11.5" to 4.75" diameter per
+  the RIAA). At 33⅓ rpm that is ~21.6 m a minute, putting a 20-minute side at
+  ~430 m and an hour of listening at ~1.3 km. The assumption is a shelf of 12"
+  LPs; 7" singles trace a shorter groove, so a lot of those read a little high.
+* **Longest sitting.** The longest unbroken run of records - however many
+  albums it took - split by `MUSIC_SESSION_GAP_MINUTES`, shown with its date,
+  its span and the sleeves in the order they were played.
+
 Grouping is derived when queried, not stored, so the raw per-track rows remain
 the source of truth, corrections never overwrite anything, and the Timeline can
 switch between **Albums** and **Tracks**. Listening time is labelled approximate
-throughout: the last recognition is not the true end of a side.
+throughout: the last recognition is not the true end of a side, which also makes
+the odometer a conservative floor.
 
 Data lives in its own SQLite file shared by every device stack
 (`/data/global/music.db`, with album art cached once per record under

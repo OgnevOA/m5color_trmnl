@@ -92,6 +92,26 @@ export function duration(seconds: number | null | undefined): string {
   return `${hours} h ${String(mins % 60).padStart(2, "0")} m`;
 }
 
+/** Calendar date without the time: "12 Aug 2026". */
+export function calendarDate(iso: string | null): string {
+  if (!iso) return "-";
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return iso;
+  return d.toLocaleDateString([], {
+    day: "numeric",
+    month: "short",
+    year: "numeric",
+  });
+}
+
+/** Stylus odometer: "132 km", "4.2 km", "840 m". */
+export function distance(metres: number | null | undefined): string {
+  if (!metres) return "0 m";
+  if (metres < 1000) return `${Math.round(metres)} m`;
+  const km = metres / 1000;
+  return `${km < 100 ? km.toFixed(1) : Math.round(km)} km`;
+}
+
 /** Longer-form listening total for the stat tiles: "12.4 h" / "48 min". */
 export function hoursTotal(seconds: number | null | undefined): string {
   if (!seconds) return "0";

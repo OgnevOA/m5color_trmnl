@@ -166,6 +166,7 @@ async def _start_music_history(
         settings.music_covers_dir,
         gap_minutes=settings.music_play_gap_minutes,
         misfire_tracks=settings.music_misfire_tracks,
+        session_gap_minutes=settings.music_session_gap_minutes,
         timezone_name=settings.timezone,
     )
     recorder = TurntableRecorder(history, settings, http)
