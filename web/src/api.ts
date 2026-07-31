@@ -90,6 +90,73 @@ export interface StatsResponse {
   records: StatsRecord[];
 }
 
+// --- Listening history (global: one turntable, not per device) --------------
+
+/** One recognized track, spanning its first to last recognition. */
+export interface Play {
+  id: number;
+  started_at: string;
+  ended_at: string;
+  title: string;
+  artist: string | null;
+  album: string | null;
+  year: string | null;
+  label: string | null;
+  genre: string | null;
+  cover_id: string | null;
+  confidence: number | null;
+  duration_seconds: number;
+  /** Album Shazam actually reported, when we attributed the track elsewhere. */
+  corrected_from: string | null;
+}
+
+/** An album spin: consecutive plays of the same record. */
+export interface SessionEntry {
+  album: string | null;
+  artist: string | null;
+  cover_id: string | null;
+  year: string | null;
+  started_at: string;
+  ended_at: string;
+  duration_seconds: number;
+  track_count: number;
+  tracks: Play[];
+}
+
+export interface NowPlaying {
+  play: Play;
+  session: SessionEntry | null;
+  track_number: number;
+}
+
+export interface TopArtist {
+  label: string;
+  value: number;
+  seconds: number;
+}
+
+export interface TopAlbum {
+  album: string;
+  artist: string | null;
+  cover_id: string | null;
+  year: string | null;
+  spins: number;
+  tracks: number;
+  seconds: number;
+}
+
+export interface MusicStats {
+  days: number;
+  spins: number;
+  tracks: number;
+  unique_albums: number;
+  unique_artists: number;
+  listening_seconds: number;
+  per_day: { label: string; value: number }[];
+  top_artists: TopArtist[];
+  top_albums: TopAlbum[];
+}
+
 export class ApiError extends Error {}
 
 async function request<T>(path: string, init?: RequestInit): Promise<T> {
@@ -166,5 +233,21 @@ export const api = {
       method: "POST",
       body: form,
     });
+  },
+
+  music: {
+    now: () => request<{ now: NowPlaying | null }>("/music/now").then((r) => r.now),
+    sessions: (days: number, limit = 100) =>
+      request<{ sessions: SessionEntry[] }>(
+        `/music/sessions?days=${days}&limit=${limit}`,
+      ).then((r) => r.sessions),
+    history: (days: number, limit = 200) =>
+      request<{ plays: Play[] }>(`/music/history?days=${days}&limit=${limit}`).then(
+        (r) => r.plays,
+      ),
+    stats: (days: number) => request<MusicStats>(`/music/stats?days=${days}`),
+    // Covers are immutable per album id, so this URL is deliberately stable
+    // (no cache-buster) -- the browser should reuse them across renders.
+    coverUrl: (coverId: string) => `${BASE}/music/cover/${coverId}.jpg`,
   },
 };

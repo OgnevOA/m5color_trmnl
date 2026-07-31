@@ -133,6 +133,37 @@ class Settings(BaseSettings):
     turntable_min_confidence: int = 0
     turntable_cover_lookup: bool = True
 
+    # Listening history: an always-on recorder logging every track recognized
+    # from the turntable into a shared store, independent of the display modes.
+    # Global rather than per-device -- there is one record player.
+    #   * music_poll_seconds only applies to the Home Assistant fallback below.
+    #   * music_play_gap_minutes separates "still the same side" from "you put
+    #     that record on again", and likewise bounds an album session so a side
+    #     flip does not split it.
+    #   * music_misfire_tracks tolerates Shazam matching the odd mid-record
+    #     track to a compilation or reissue that also carries it: up to N such
+    #     tracks, bookended by the same album on both sides, are attributed
+    #     back to the record actually playing (0 disables the correction).
+    music_history_enabled: bool = True
+    music_poll_seconds: int = 60
+    music_play_gap_minutes: int = 15
+    music_misfire_tracks: int = 2
+
+    # MQTT ingest for the listening history. Set mqtt_host to subscribe to the
+    # shazam2mqtt bridge directly: the broker is where recognitions actually
+    # originate, so timestamps are exact and history keeps recording even while
+    # Home Assistant is down. Leave it blank to poll Home Assistant instead.
+    # The topic defaults match the bridge's own layout: it publishes the full
+    # match as JSON on <base>/now_playing/attributes and a "playing" flag on
+    # <base>/status_text.
+    mqtt_host: str = ""
+    mqtt_port: int = 1883
+    mqtt_username: str = ""
+    mqtt_password: str = ""
+    mqtt_tls: bool = False
+    mqtt_topic: str = "shazam2mqtt/turntable/now_playing/attributes"
+    mqtt_status_topic: str = "shazam2mqtt/turntable/status_text"
+
     @field_validator("telegram_allowed_user_ids")
     @classmethod
     def _strip_user_ids(cls, value: str) -> str:
@@ -185,6 +216,36 @@ class Settings(BaseSettings):
             and self.home_assistant_token
             and self.turntable_entity
         )
+
+    @property
+    def mqtt_configured(self) -> bool:
+        """Whether the history recorder can subscribe to the broker directly."""
+        return bool(self.mqtt_host and self.mqtt_topic)
+
+    @property
+    def music_history_configured(self) -> bool:
+        """Whether listening history has a source to record from."""
+        return self.music_history_enabled and (
+            self.mqtt_configured or self.turntable_configured
+        )
+
+    @property
+    def music_dir(self) -> Path:
+        """Shared (non per-device) data directory for listening history.
+
+        In multi-device deployments each stack gets ``/data/<device>`` while the
+        base ``data_dir`` stays at the mounted volume root, so this one location
+        is shared by every stack and persists across restarts.
+        """
+        return self.data_dir / "global"
+
+    @property
+    def music_db_path(self) -> Path:
+        return self.music_dir / "music.db"
+
+    @property
+    def music_covers_dir(self) -> Path:
+        return self.music_dir / "covers"
 
     @property
     def night_start_time(self) -> time:

@@ -1,0 +1,460 @@
+import { useCallback, useEffect, useMemo, useState } from "react";
+import {
+  api,
+  type MusicStats,
+  type NowPlaying,
+  type Play,
+  type SessionEntry,
+} from "../api";
+import { Card, Stat, Segmented, Button, useLightbox } from "../ui";
+import { BarChart, Donut, Legend, PALETTE, type Slice } from "./charts";
+import {
+  dayHeading,
+  dayKey,
+  duration,
+  hoursTotal,
+  relativeTime,
+  timeOfDay,
+} from "../format";
+
+const RANGES = [
+  { value: 7, label: "7d" },
+  { value: 30, label: "30d" },
+  { value: 365, label: "1y" },
+];
+
+const VIEWS = [
+  { value: "albums" as const, label: "Albums" },
+  { value: "tracks" as const, label: "Tracks" },
+];
+
+/** Live card refresh. A side is ~20 min, so this is plenty responsive. */
+const NOW_POLL_MS = 30000;
+
+const ARTIST_COLORS = [
+  PALETTE.blue,
+  PALETTE.green,
+  PALETTE.amber,
+  PALETTE.indigo,
+  PALETTE.red,
+  PALETTE.gray,
+];
+
+/** Album art, falling back to a lettered placeholder while unresolved. */
+function Cover({
+  coverId,
+  alt,
+  size,
+  onClick,
+}: {
+  coverId: string | null;
+  alt: string;
+  size: "sm" | "lg";
+  onClick?: (e: React.MouseEvent) => void;
+}) {
+  const [failed, setFailed] = useState(false);
+  const cls = `cover cover-${size}${onClick ? " clickable" : ""}`;
+
+  if (!coverId || failed) {
+    return (
+      <div className={`${cls} cover-empty`} onClick={onClick} aria-label={alt}>
+        <span>{alt.slice(0, 1).toUpperCase() || "?"}</span>
+      </div>
+    );
+  }
+  return (
+    <img
+      className={cls}
+      src={api.music.coverUrl(coverId)}
+      alt={alt}
+      loading="lazy"
+      onError={() => setFailed(true)}
+      onClick={onClick}
+    />
+  );
+}
+
+function NowSpinning({ now }: { now: NowPlaying | null }) {
+  const lightbox = useLightbox();
+  if (!now) {
+    return (
+      <Card title="Now spinning">
+        <div className="muted">
+          Nothing on the platter right now. Drop a needle and it will appear here.
+        </div>
+      </Card>
+    );
+  }
+
+  const { play, session, track_number } = now;
+  const album = session?.album ?? play.album;
+  const label = album ?? play.title;
+
+  return (
+    <Card title="Now spinning">
+      <div className="now-spinning">
+        <Cover
+          coverId={play.cover_id}
+          alt={label ?? "Album"}
+          size="lg"
+          onClick={
+            play.cover_id
+              ? () => lightbox.open(api.music.coverUrl(play.cover_id!), label)
+              : undefined
+          }
+        />
+        <div className="now-meta">
+          {album && <div className="now-album">{album}</div>}
+          <div className="now-track">{play.title}</div>
+          {play.artist && <div className="now-artist">{play.artist}</div>}
+          <div className="now-sub">
+            {[
+              play.year,
+              session
+                ? `since ${timeOfDay(session.started_at)}`
+                : `since ${timeOfDay(play.started_at)}`,
+              session && session.track_count > 1
+                ? `track ${track_number}`
+                : null,
+            ]
+              .filter(Boolean)
+              .join(" · ")}
+          </div>
+          {play.genre && <div className="now-genre">{play.genre}</div>}
+        </div>
+      </div>
+    </Card>
+  );
+}
+
+function StatsPanel({ stats }: { stats: MusicStats }) {
+  const artistSlices: Slice[] = stats.top_artists.slice(0, 6).map((a, i) => ({
+    label: a.label,
+    value: a.value,
+    color: ARTIST_COLORS[i % ARTIST_COLORS.length],
+  }));
+
+  // A year of daily bars is unreadable; show the tail for the long ranges.
+  const perDay = stats.per_day.slice(-Math.min(stats.per_day.length, 30));
+  const lightbox = useLightbox();
+
+  return (
+    <>
+      <Card title="Listening">
+        <div className="grid stats-grid">
+          <Stat value={stats.spins} label="Albums spun" tone="accent" />
+          <Stat value={stats.unique_albums} label="Unique albums" />
+          <Stat value={stats.unique_artists} label="Artists" />
+          <Stat value={hoursTotal(stats.listening_seconds)} label="Time (approx)" />
+        </div>
+      </Card>
+
+      <Card title={`Spins per day (last ${perDay.length}d)`}>
+        {stats.spins === 0 ? (
+          <div className="muted">No plays recorded in this range yet.</div>
+        ) : (
+          <BarChart
+            data={perDay.map((d) => ({
+              label: d.label.slice(5), // MM-DD
+              value: d.value,
+            }))}
+            unit="spins"
+            color={PALETTE.indigo}
+            showValues={false}
+          />
+        )}
+      </Card>
+
+      {artistSlices.length > 0 && (
+        <Card title="Top artists">
+          <div className="row" style={{ alignItems: "center", gap: 20 }}>
+            <Donut data={artistSlices} />
+            <Legend
+              items={artistSlices.map((s) => ({
+                label: `${s.label} (${s.value})`,
+                color: s.color,
+              }))}
+            />
+          </div>
+        </Card>
+      )}
+
+      {stats.top_albums.length > 0 && (
+        <Card title="Most played records">
+          <div className="album-grid">
+            {stats.top_albums.map((a) => (
+              <div className="album-tile" key={`${a.artist}|${a.album}`}>
+                <Cover
+                  coverId={a.cover_id}
+                  alt={a.album}
+                  size="sm"
+                  onClick={
+                    a.cover_id
+                      ? () =>
+                          lightbox.open(
+                            api.music.coverUrl(a.cover_id!),
+                            `${a.album}${a.artist ? ` - ${a.artist}` : ""}`,
+                          )
+                      : undefined
+                  }
+                />
+                <div className="album-text">
+                  <div className="album-name">{a.album}</div>
+                  <div className="album-artist">{a.artist}</div>
+                  <div className="album-sub">
+                    {a.spins} {a.spins === 1 ? "spin" : "spins"} ·{" "}
+                    {duration(a.seconds)}
+                  </div>
+                </div>
+              </div>
+            ))}
+          </div>
+        </Card>
+      )}
+    </>
+  );
+}
+
+function SessionRow({ session }: { session: SessionEntry }) {
+  const [open, setOpen] = useState(false);
+  const lightbox = useLightbox();
+  const label = session.album ?? session.tracks[0]?.title ?? "Unknown";
+
+  return (
+    <div className={`rec ${open ? "open" : ""}`}>
+      <div className="rec-head" onClick={() => setOpen((v) => !v)}>
+        <span className="rec-time">{timeOfDay(session.started_at)}</span>
+        <Cover
+          coverId={session.cover_id}
+          alt={label}
+          size="sm"
+          onClick={
+            session.cover_id
+              ? (e) => {
+                  // Don't also toggle the row open when enlarging the sleeve.
+                  e.stopPropagation();
+                  lightbox.open(api.music.coverUrl(session.cover_id!), label);
+                }
+              : undefined
+          }
+        />
+        <div className="rec-text">
+          <div className="rec-album">
+            {session.album ?? session.tracks[0]?.title}
+            {session.year && <span className="rec-year"> ({session.year})</span>}
+          </div>
+          <div className="rec-artist">{session.artist ?? "Unknown artist"}</div>
+        </div>
+        <div className="rec-side">
+          <span>
+            {session.track_count}{" "}
+            {session.track_count === 1 ? "track" : "tracks"}
+          </span>
+          <span className="muted">{duration(session.duration_seconds)}</span>
+        </div>
+        <span className="rec-caret">{open ? "-" : "+"}</span>
+      </div>
+
+      {open && (
+        <ol className="rec-tracks">
+          {session.tracks.map((t) => (
+            <li key={t.id}>
+              <span className="t-time">{timeOfDay(t.started_at)}</span>
+              <span className="t-title">{t.title}</span>
+              {t.artist !== session.artist && t.artist && !t.corrected_from && (
+                <span className="t-artist">{t.artist}</span>
+              )}
+              {t.corrected_from && (
+                <span
+                  className="t-corrected"
+                  title={`Shazam matched this to "${t.corrected_from}" - counted as part of this record`}
+                >
+                  matched elsewhere
+                </span>
+              )}
+            </li>
+          ))}
+        </ol>
+      )}
+    </div>
+  );
+}
+
+function TrackRow({ play }: { play: Play }) {
+  const label = play.album ?? play.title;
+  return (
+    <div className="rec">
+      <div className="rec-head static">
+        <span className="rec-time">{timeOfDay(play.started_at)}</span>
+        <Cover coverId={play.cover_id} alt={label} size="sm" />
+        <div className="rec-text">
+          <div className="rec-album">{play.title}</div>
+          <div className="rec-artist">
+            {[play.artist, play.album].filter(Boolean).join(" · ") ||
+              "Unknown artist"}
+          </div>
+        </div>
+        <div className="rec-side">
+          <span className="muted">{duration(play.duration_seconds)}</span>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+/** Group timeline entries under local-day headings. */
+function byDay<T>(items: T[], iso: (item: T) => string): [string, T[]][] {
+  const groups: [string, T[]][] = [];
+  let key: string | null = null;
+  for (const item of items) {
+    const k = dayKey(iso(item));
+    if (k !== key) {
+      groups.push([iso(item), []]);
+      key = k;
+    }
+    groups[groups.length - 1][1].push(item);
+  }
+  return groups;
+}
+
+export function Music() {
+  const [days, setDays] = useState(30);
+  const [view, setView] = useState<"albums" | "tracks">("albums");
+  const [now, setNow] = useState<NowPlaying | null>(null);
+  const [stats, setStats] = useState<MusicStats | null>(null);
+  const [sessions, setSessions] = useState<SessionEntry[]>([]);
+  const [plays, setPlays] = useState<Play[]>([]);
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState<string | null>(null);
+
+  const load = useCallback(async () => {
+    setLoading(true);
+    setError(null);
+    try {
+      const [s, sess, hist] = await Promise.all([
+        api.music.stats(days),
+        api.music.sessions(days),
+        api.music.history(days),
+      ]);
+      setStats(s);
+      setSessions(sess);
+      setPlays(hist);
+    } catch (e) {
+      setError(e instanceof Error ? e.message : String(e));
+    } finally {
+      setLoading(false);
+    }
+  }, [days]);
+
+  const loadNow = useCallback(async () => {
+    try {
+      setNow(await api.music.now());
+    } catch {
+      /* the live card is non-critical; keep the last known value */
+    }
+  }, []);
+
+  useEffect(() => {
+    load();
+  }, [load]);
+
+  useEffect(() => {
+    loadNow();
+    const id = window.setInterval(loadNow, NOW_POLL_MS);
+    return () => window.clearInterval(id);
+  }, [loadNow]);
+
+  // Refresh the timeline when a new record starts, so it stays in step with
+  // the live card without polling the whole history every 30s.
+  const currentPlayId = now?.play.id ?? null;
+  useEffect(() => {
+    if (currentPlayId !== null) load();
+  }, [currentPlayId, load]);
+
+  const timeline = useMemo(
+    () =>
+      view === "albums"
+        ? byDay(sessions, (s) => s.started_at)
+        : byDay(plays, (p) => p.started_at),
+    [view, sessions, plays],
+  );
+
+  const controls = (
+    <div className="row">
+      <Segmented value={days} options={RANGES} onChange={setDays} />
+      <Button onClick={load} busy={loading}>
+        Reload
+      </Button>
+    </div>
+  );
+
+  if (error) {
+    return (
+      <Card title="Listening history" trailing={controls}>
+        <div className="callout danger">
+          <span className="bar" />
+          <div>{error}</div>
+        </div>
+      </Card>
+    );
+  }
+
+  const empty = !loading && stats?.spins === 0;
+
+  return (
+    <div className="grid" style={{ gap: 16 }}>
+      <NowSpinning now={now} />
+
+      <div className="section-title with-controls">
+        <span>Listening history</span>
+        {controls}
+      </div>
+
+      {empty ? (
+        <Card>
+          <div className="muted">
+            Nothing recorded in this range yet. Plays are logged automatically
+            whenever the turntable is running.
+          </div>
+        </Card>
+      ) : (
+        <>
+          {stats && <StatsPanel stats={stats} />}
+
+          <Card
+            title="Timeline"
+            trailing={<Segmented value={view} options={VIEWS} onChange={setView} />}
+          >
+            {timeline.length === 0 ? (
+              <div className="muted">Nothing to show.</div>
+            ) : (
+              timeline.map(([iso, items]) => (
+                <div className="day-group" key={iso}>
+                  <div className="day-heading">
+                    {dayHeading(iso)}
+                    <span className="day-count">
+                      {items.length} {view === "albums" ? "spins" : "tracks"}
+                    </span>
+                  </div>
+                  {view === "albums"
+                    ? (items as SessionEntry[]).map((s) => (
+                        <SessionRow key={`${s.started_at}-${s.album}`} session={s} />
+                      ))
+                    : (items as Play[]).map((p) => (
+                        <TrackRow key={p.id} play={p} />
+                      ))}
+                </div>
+              ))
+            )}
+          </Card>
+        </>
+      )}
+
+      {now && (
+        <div className="meta">
+          last recognized {relativeTime(now.play.ended_at)}
+        </div>
+      )}
+    </div>
+  );
+}

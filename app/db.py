@@ -124,10 +124,24 @@ CREATE INDEX IF NOT EXISTS idx_stats_device_time ON device_stats(device_id, id);
 
 
 class Database:
-    """Thin async wrapper around a single aiosqlite connection."""
+    """Thin async wrapper around a single aiosqlite connection.
 
-    def __init__(self, path: Path | str) -> None:
+    Defaults to the per-device :data:`SCHEMA`. The listening-history store is a
+    separate file with unrelated tables, so it passes its own ``schema`` and
+    turns ``migrate`` off -- otherwise every music database would also sprout an
+    empty set of device tables.
+    """
+
+    def __init__(
+        self,
+        path: Path | str,
+        *,
+        schema: str = SCHEMA,
+        migrate: bool = True,
+    ) -> None:
         self._path = str(path)
+        self._schema = schema
+        self._migrate_enabled = migrate
         self._conn: Optional[aiosqlite.Connection] = None
         self._lock = asyncio.Lock()
 
@@ -138,8 +152,9 @@ class Database:
         self._conn.row_factory = aiosqlite.Row
         await self._conn.execute("PRAGMA journal_mode=WAL;")
         await self._conn.execute("PRAGMA foreign_keys=ON;")
-        await self._conn.executescript(SCHEMA)
-        await self._migrate()
+        await self._conn.executescript(self._schema)
+        if self._migrate_enabled:
+            await self._migrate()
         await self._conn.commit()
 
     async def _migrate(self) -> None:

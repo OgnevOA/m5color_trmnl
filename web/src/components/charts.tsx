@@ -137,6 +137,9 @@ export function BarChart({
   const bw = (iw / data.length) * 0.62;
   const gap = iw / data.length;
   const ticks = niceTicks(lo, hi);
+  // Thin the x labels once the bars get dense (a month of daily bars would
+  // otherwise run together into an unreadable smear).
+  const labelStep = Math.max(1, Math.ceil(data.length / 14));
 
   return (
     <svg className="chart" viewBox={`0 0 ${W} ${H}`} role="img">
@@ -167,9 +170,11 @@ export function BarChart({
                 {d.value.toFixed(d.value < 10 ? 1 : 0)}
               </text>
             )}
-            <text x={cx} y={H - 8} textAnchor="middle">
-              {d.label}
-            </text>
+            {i % labelStep === 0 && (
+              <text x={cx} y={H - 8} textAnchor="middle">
+                {d.label}
+              </text>
+            )}
           </g>
         );
       })}

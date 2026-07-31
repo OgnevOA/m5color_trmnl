@@ -31,6 +31,8 @@ from .api.routes import router as api_router
 from .api.ui import router as ui_router
 from .config import Settings, load_device_settings
 from .db import Database
+from .music.recorder import TurntableRecorder
+from .music.store import MUSIC_SCHEMA, MusicHistory
 from .render.browser import BrowserRenderer
 from .render.worker import PreRenderWorker
 from .services import Services
@@ -61,6 +63,11 @@ class AppContext:
     http: httpx.AsyncClient
     stacks: dict[str, DeviceRuntime] = field(default_factory=dict)
     renderer: Optional[BrowserRenderer] = None
+    #: Listening history is global, not per device: there is one record player,
+    #: so one store and one recorder serve every stack.
+    music: Optional[MusicHistory] = None
+    music_db: Optional[Database] = None
+    music_recorder: Optional[TurntableRecorder] = None
 
 
 async def _start_stack(
@@ -137,6 +144,38 @@ async def _stop_stack(rt: DeviceRuntime) -> None:
     await rt.db.close()
 
 
+async def _start_music_history(
+    settings: Settings, http: httpx.AsyncClient, ctx: AppContext
+) -> None:
+    """Open the shared listening-history store and start its recorder.
+
+    Configuration comes from the base environment rather than any one device's,
+    since the turntable belongs to the house, not to a panel.
+    """
+    if not settings.music_history_configured:
+        logger.info("Listening history disabled (no turntable source configured)")
+        return
+
+    settings.music_dir.mkdir(parents=True, exist_ok=True)
+    settings.music_covers_dir.mkdir(parents=True, exist_ok=True)
+
+    db = Database(settings.music_db_path, schema=MUSIC_SCHEMA, migrate=False)
+    await db.connect()
+    history = MusicHistory(
+        db,
+        settings.music_covers_dir,
+        gap_minutes=settings.music_play_gap_minutes,
+        misfire_tracks=settings.music_misfire_tracks,
+        timezone_name=settings.timezone,
+    )
+    recorder = TurntableRecorder(history, settings, http)
+    recorder.start()
+
+    ctx.music_db = db
+    ctx.music = history
+    ctx.music_recorder = recorder
+
+
 async def startup(
     settings: Optional[Settings] = None,
     *,
@@ -170,6 +209,9 @@ async def startup(
         )
         ctx.stacks[ds.device_id] = rt
 
+    with contextlib.suppress(Exception):
+        await _start_music_history(device_settings[0], http, ctx)
+
     logger.info(
         "Started %d device stack(s): %s",
         len(ctx.stacks),
@@ -183,6 +225,12 @@ async def shutdown(ctx: AppContext) -> None:
     for rt in ctx.stacks.values():
         with contextlib.suppress(Exception):
             await _stop_stack(rt)
+    if ctx.music_recorder is not None:
+        with contextlib.suppress(Exception):
+            await ctx.music_recorder.stop()
+    if ctx.music_db is not None:
+        with contextlib.suppress(Exception):
+            await ctx.music_db.close()
     if ctx.renderer is not None:
         await ctx.renderer.stop()
     with contextlib.suppress(Exception):

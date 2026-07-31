@@ -7,10 +7,20 @@ import { Favorites } from "./components/Favorites";
 import { Controls } from "./components/Controls";
 import { SendContent } from "./components/SendContent";
 import { Telemetry } from "./components/Telemetry";
+import { Music } from "./components/Music";
 import { relativeTime, titleCase } from "./format";
+import { Segmented } from "./ui";
 
 const DEVICE_KEY = "trmnl.device";
+const TAB_KEY = "trmnl.tab";
 const POLL_MS = 15000;
+
+type Tab = "panel" | "music";
+
+const TABS: { value: Tab; label: string }[] = [
+  { value: "panel", label: "Control panel" },
+  { value: "music", label: "Music" },
+];
 
 export interface ActionOpts {
   success?: string;
@@ -28,6 +38,14 @@ export default function App() {
   const [updatedAt, setUpdatedAt] = useState<Date | null>(null);
   const [previewBump, setPreviewBump] = useState(0);
   const [, forceTick] = useState(0);
+  const [tab, setTab] = useState<Tab>(
+    () => (localStorage.getItem(TAB_KEY) as Tab) || "panel",
+  );
+
+  const selectTab = (next: Tab) => {
+    localStorage.setItem(TAB_KEY, next);
+    setTab(next);
+  };
 
   const favoriteIds = useMemo(
     () => new Set(favorites.map((f) => f.image_id)),
@@ -73,16 +91,18 @@ export default function App() {
     }
   }, [deviceId]);
 
-  // Fetch on device change + poll.
+  // Fetch on device change + poll. The poll pauses on the Music tab, which is
+  // global and has its own (slower) refresh.
   useEffect(() => {
     if (!deviceId) return;
     setStatus(null);
     setFavorites([]);
     loadStatus();
     loadFavorites();
+    if (tab !== "panel") return;
     const id = window.setInterval(loadStatus, POLL_MS);
     return () => window.clearInterval(id);
-  }, [deviceId, loadStatus, loadFavorites]);
+  }, [deviceId, tab, loadStatus, loadFavorites]);
 
   // Keep the "updated Ns ago" label ticking.
   useEffect(() => {
@@ -131,7 +151,10 @@ export default function App() {
     <div className="app">
       <header className="header">
         <h1>TRMNL Control Panel</h1>
-        {devices.length > 0 && deviceId && (
+        <Segmented value={tab} options={TABS} onChange={selectTab} />
+        {/* The device picker is meaningless on the Music tab: there is one
+            turntable, and its history is shared by every device. */}
+        {tab === "panel" && devices.length > 0 && deviceId && (
           <select
             value={deviceId}
             onChange={(e) => selectDevice(e.target.value)}
@@ -145,12 +168,16 @@ export default function App() {
           </select>
         )}
         <span className="spacer" />
-        <span className="meta">
-          {updatedAt ? `updated ${relativeTime(updatedAt.toISOString())}` : ""}
-        </span>
-        <button className="btn" onClick={loadStatus} disabled={!deviceId}>
-          Refresh
-        </button>
+        {tab === "panel" && (
+          <>
+            <span className="meta">
+              {updatedAt ? `updated ${relativeTime(updatedAt.toISOString())}` : ""}
+            </span>
+            <button className="btn" onClick={loadStatus} disabled={!deviceId}>
+              Refresh
+            </button>
+          </>
+        )}
       </header>
 
       {bootError && (
@@ -160,11 +187,13 @@ export default function App() {
         </div>
       )}
 
-      {!deviceId && !bootError && (
+      {tab === "music" && <Music />}
+
+      {tab === "panel" && !deviceId && !bootError && (
         <div className="muted">Loading devices...</div>
       )}
 
-      {deviceId && meta && (
+      {tab === "panel" && deviceId && meta && (
         <>
           <div className="grid layout">
             <div className="grid" style={{ gap: 16 }}>

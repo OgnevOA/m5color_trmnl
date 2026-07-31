@@ -19,6 +19,7 @@ from pydantic import BaseModel
 
 from ..modes.artist import ArtistMode
 from ..modes.registry import available_modes
+from ..music.store import MusicHistory
 from ..services import PHOTO_COLLAGE_MAX, Services
 
 logger = logging.getLogger(__name__)
@@ -34,6 +35,16 @@ def _services(request: Request, device_id: str) -> Services:
     if stack is None:
         raise HTTPException(status_code=404, detail="Unknown device")
     return stack.services
+
+
+def _music(request: Request) -> MusicHistory:
+    """Resolve the shared listening history, or 503 when it is not running."""
+    music = getattr(request.app.state.ctx, "music", None)
+    if music is None:
+        raise HTTPException(
+            status_code=503, detail="Listening history is not configured"
+        )
+    return music
 
 
 # --------------------------------------------------------------------------- #
@@ -146,6 +157,67 @@ async def device_current(request: Request, device_id: str) -> Response:
         content=data,
         media_type="image/png",
         headers={"Cache-Control": "no-store", "X-Image-Id": image_id},
+    )
+
+
+# --------------------------------------------------------------------------- #
+# Listening history (global: one turntable, not per device)
+# --------------------------------------------------------------------------- #
+@router.get("/music/now")
+async def music_now(request: Request) -> JSONResponse:
+    """The record currently spinning, with its album session, or ``null``."""
+    music = _music(request)
+    return JSONResponse({"now": await music.now_playing()})
+
+
+@router.get("/music/sessions")
+async def music_sessions(
+    request: Request,
+    days: int = Query(default=30, ge=1, le=3650),
+    limit: int = Query(default=100, ge=1, le=500),
+    offset: int = Query(default=0, ge=0),
+) -> JSONResponse:
+    """Album spins, newest first -- the timeline's primary unit."""
+    music = _music(request)
+    sessions = await music.sessions(days=days, limit=limit, offset=offset)
+    return JSONResponse({"days": days, "sessions": sessions})
+
+
+@router.get("/music/history")
+async def music_history(
+    request: Request,
+    days: int = Query(default=30, ge=1, le=3650),
+    limit: int = Query(default=200, ge=1, le=1000),
+    offset: int = Query(default=0, ge=0),
+) -> JSONResponse:
+    """Raw per-track plays, for the timeline's Tracks view."""
+    music = _music(request)
+    plays = await music.history(days=days, limit=limit, offset=offset)
+    return JSONResponse({"days": days, "plays": plays})
+
+
+@router.get("/music/stats")
+async def music_stats(
+    request: Request,
+    days: int = Query(default=30, ge=1, le=3650),
+) -> JSONResponse:
+    """Listening summary: spins per day, top artists, top albums."""
+    music = _music(request)
+    return JSONResponse(await music.stats(days=days))
+
+
+@router.get("/music/cover/{cover_id}.jpg")
+async def music_cover(request: Request, cover_id: str) -> Response:
+    """Cached album art. 404 while a cover is still unresolved."""
+    music = _music(request)
+    data = await music.cover_bytes(cover_id)
+    if data is None:
+        raise HTTPException(status_code=404, detail="No cover for that album")
+    return Response(
+        content=data,
+        media_type="image/jpeg",
+        # Covers are immutable per album id, so let the browser keep them.
+        headers={"Cache-Control": "public, max-age=86400"},
     )
 
 

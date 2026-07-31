@@ -71,7 +71,13 @@ app/
     templates/         HTML/CSS templates
     worker.py          Background pre-render worker
   modes/               Content modes (plain_text, image, xkcd, quotes, ...)
+  artwork.py           Album cover resolution (Cover Art Archive/Apple/Deezer)
+  music/
+    sources.py         Turntable ingest: MQTT bridge, or Home Assistant polling
+    recorder.py        Always-on listening-history recorder
+    store.py           Shared history store + album-spin grouping
   api/routes.py        Device + health HTTP endpoints
+  api/ui.py            Web control-panel + listening-history JSON API
   telegram/handlers.py aiogram bot commands and content input
   runtime.py           Wires API + per-device worker/bot stacks into one process
 server.py              Combined process entrypoint
@@ -133,6 +139,10 @@ the Telegram bot does, plus live telemetry charts:
   album becomes a face-aware collage when collage mode is on).
 - **Telemetry** - battery-voltage trend, awake-time budget, draw-consistency,
   and a recent-cycles table over a 1d / 7d / 30d range.
+- **Music** - a second top-level tab with the turntable listening history: what
+  is spinning now, listening stats, and a day-grouped timeline of album spins
+  (expandable to their tracks). Global rather than per-device, so the device
+  selector is hidden there. See [Listening history](#listening-history).
 
 It is **unauthenticated**, same as `/stats` - intended for a trusted LAN. Do
 not expose the host to the public internet.
@@ -214,6 +224,12 @@ Pull requests build the image but do not push.
 | `NIGHT_MODE_END` | `06:30` | Night mode end. |
 | `HOST` | `0.0.0.0` | Bind host. |
 | `PORT` | `8000` | Bind port. |
+| `MUSIC_HISTORY_ENABLED` | `true` | Record the turntable listening history (see [Listening history](#listening-history)). |
+| `MQTT_HOST` | _(empty)_ | Broker for the history recorder; blank falls back to Home Assistant polling. |
+| `MQTT_TOPIC` | `shazam2mqtt/turntable/now_playing/attributes` | Topic carrying each match as JSON. |
+
+Mode-specific settings (weather, Home Assistant, turntable, MQTT) are documented
+alongside their features above and listed in full in `.env.example`.
 
 ## Multiple devices
 
@@ -331,6 +347,67 @@ If none reaches the target the largest candidate found is used, so artwork
 trouble never costs you a frame. Results are cached per artist+album (including
 a negative marker for albums the archive has no art for), so a side that
 re-recognizes every few minutes costs one lookup rather than one per wake.
+
+### Listening history
+
+Separately from the display mode, the process keeps an **always-on recorder**
+that logs every track recognized from the turntable. It runs whether or not any
+panel is showing the turntable card, and whether the devices are asleep, in
+night mode, or on another mode entirely. The result is the **Music** tab in the
+web panel: a live "now spinning" card, listening stats, and a timeline of what
+you played.
+
+**Where the data comes from.** Two transports, picked automatically:
+
+| | When it is used | Why |
+| --- | --- | --- |
+| **MQTT** (preferred) | `MQTT_HOST` is set | Subscribes to the bridge directly - that is where recognitions actually originate, so timestamps are exact and history keeps recording even while Home Assistant is down or restarting. |
+| **Home Assistant** | no broker configured | Polls the same sensor the display mode reads, every `MUSIC_POLL_SECONDS`. Needs no extra setup, but quantizes each play to the poll interval. |
+
+The MQTT topic defaults match the bridge's own layout - it publishes the full
+match as JSON on `<base>/now_playing/attributes` and a playing flag on
+`<base>/status_text`:
+
+| Variable | Default | Description |
+| --- | --- | --- |
+| `MUSIC_HISTORY_ENABLED` | `true` | Master switch for the recorder and the Music tab. |
+| `MQTT_HOST` | *(blank)* | Broker address. Blank falls back to Home Assistant polling. |
+| `MQTT_PORT` / `MQTT_USERNAME` / `MQTT_PASSWORD` / `MQTT_TLS` | `1883` / blank / blank / `false` | Broker connection. |
+| `MQTT_TOPIC` | `shazam2mqtt/turntable/now_playing/attributes` | Topic carrying the match as JSON. |
+| `MQTT_STATUS_TOPIC` | `shazam2mqtt/turntable/status_text` | "Is a record spinning" flag. |
+| `MUSIC_POLL_SECONDS` | `60` | Poll interval for the Home Assistant fallback only. |
+| `MUSIC_PLAY_GAP_MINUTES` | `15` | Separates "still the same side" from "you put that record on again". |
+| `MUSIC_MISFIRE_TRACKS` | `2` | Stray mid-record matches folded back into the surrounding album. `0` disables. |
+
+**Albums, not tracks.** On vinyl the album is the unit of listening - you drop
+the needle and a side plays - so consecutive plays of the same record are
+grouped into one *spin*. That means a side flip does not show up as a suspicious
+two-minute hole mid-record, while the same album put on again hours later is
+correctly a second spin. Ranking albums by spins (rather than by recognized
+tracks) also keeps a 12-track record from outranking a 6-track one you played
+more often, and measuring a spin end-to-end is far closer to how long the record
+was really on than summing track lengths, since Shazam misses quiet passages.
+
+**Misfires are forgiven.** Shazam regularly matches a track to a compilation or
+a reissue that also carries it, so one song mid-side reports a different album.
+Physically that is nonsense - nobody swaps the record for a single track and
+swaps back - so a short run of foreign matches bookended by the *same* album on
+both sides is attributed to the record actually playing. The correction is
+deliberately narrow: at most `MUSIC_MISFIRE_TRACKS` tracks, no real silence
+inside the run, and both bookends the same album *and* artist, which leaves a
+genuine record change (never sandwiched) alone. Corrected tracks are tagged
+"matched elsewhere" in the expanded spin, with Shazam's own answer in the
+tooltip.
+
+Grouping is derived when queried, not stored, so the raw per-track rows remain
+the source of truth, corrections never overwrite anything, and the Timeline can
+switch between **Albums** and **Tracks**. Listening time is labelled approximate
+throughout: the last recognition is not the true end of a side.
+
+Data lives in its own SQLite file shared by every device stack
+(`/data/global/music.db`, with album art cached once per record under
+`/data/global/covers/`) - there is one record player, so it is deliberately not
+per-device. Plays are kept indefinitely; the rows are tiny.
 
 ### Artwork info overlay
 

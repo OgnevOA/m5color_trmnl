@@ -36,9 +36,16 @@ _EMPTY_VALUES = {"", "unknown", "unavailable", "none", "null", "n/a", "-"}
 
 
 def _clean(value: Any) -> Optional[str]:
-    """Normalize an HA attribute into a real string, or ``None`` if empty."""
+    """Normalize an HA attribute into a real string, or ``None`` if empty.
+
+    Lists are joined rather than stringified: the bridge publishes ``genres`` as
+    a JSON array (``["Rock"]``), which ``str()`` would render as ``['Rock']``.
+    """
     if value is None:
         return None
+    if isinstance(value, (list, tuple, set)):
+        parts = [part for part in (_clean(item) for item in value) if part]
+        return ", ".join(parts) or None
     text = str(value).strip()
     return None if text.lower() in _EMPTY_VALUES else text
 
@@ -76,6 +83,8 @@ class TurntableTrack:
     #: Shazam's own cover art (Apple ``mzstatic``); the starting point for
     #: :func:`app.artwork.resolve_cover`, not necessarily the art we display.
     artwork_url: Optional[str] = None
+    #: How many times Shazam corroborated this match, as reported by the bridge.
+    confidence: Optional[int] = None
 
     @property
     def signature(self) -> str:
@@ -83,6 +92,62 @@ class TurntableTrack:
         return "|".join(
             part for part in (self.artist, self.title, self.album) if part
         )
+
+
+def _confidence_of(attrs: dict) -> Optional[int]:
+    """The bridge's corroboration count, or ``None`` when absent/unparseable."""
+    try:
+        return int(float(str(attrs.get("confidence"))))
+    except (TypeError, ValueError):
+        return None
+
+
+def track_from_attributes(
+    attrs: dict,
+    *,
+    state: Optional[str] = None,
+    min_confidence: int = 0,
+) -> Optional[TurntableTrack]:
+    """Build a :class:`TurntableTrack` from the bridge's attribute payload.
+
+    Shared by both ingest transports: Home Assistant exposes this dict as the
+    ``now_playing`` sensor's attributes, and the MQTT bridge publishes the very
+    same JSON on ``<base>/now_playing/attributes``. ``state`` is the companion
+    ``"Title — Artist"`` string, used only to recover a title when the
+    attributes somehow lack one.
+
+    Returns ``None`` when nothing is recognized or the match is below
+    ``min_confidence`` (Shazam counts corroborating matches; a low count is
+    likely a misfire).
+    """
+    confidence = _confidence_of(attrs)
+    if min_confidence > 0 and (confidence or 0) < min_confidence:
+        return None
+
+    title = _clean(attrs.get("title"))
+    artist = _clean(attrs.get("artist"))
+    if not title:
+        if not state:
+            return None
+        # The bridge formats the state as "Title — Artist" (em dash).
+        parts = re.split(r"\s+[—–-]\s+", state, maxsplit=1)
+        title = parts[0].strip() or state
+        if not artist and len(parts) == 2:
+            artist = parts[1].strip()
+    if not title:
+        return None
+
+    metadata = attrs.get("metadata")
+    return TurntableTrack(
+        title=title,
+        artist=artist,
+        album=_meta_get(metadata, "album"),
+        year=_year_from(_meta_get(metadata, "released", "release date", "year")),
+        label=_meta_get(metadata, "label"),
+        genre=_clean(attrs.get("genres")),
+        artwork_url=_clean(attrs.get("artwork_url")),
+        confidence=confidence,
+    )
 
 
 async def anyone_home(http: httpx.AsyncClient, settings: Settings) -> Optional[bool]:
@@ -266,36 +331,11 @@ async def turntable_now_playing(
         return None
 
     state = _clean(payload.get("state"))
-    attrs = payload.get("attributes", {}) or {}
     if state is None:
         return None  # nothing recognized (idle / unknown / unavailable)
 
-    # Shazam counts corroborating matches; a low count is likely a misfire.
-    if settings.turntable_min_confidence > 0:
-        try:
-            confidence = int(float(str(attrs.get("confidence"))))
-        except (TypeError, ValueError):
-            confidence = 0
-        if confidence < settings.turntable_min_confidence:
-            return None
-
-    title = _clean(attrs.get("title"))
-    artist = _clean(attrs.get("artist"))
-    if not title:
-        # Fall back to the state string, which the bridge formats as
-        # "Title — Artist" (em dash).
-        parts = re.split(r"\s+[—–-]\s+", state, maxsplit=1)
-        title = parts[0].strip() or state
-        if not artist and len(parts) == 2:
-            artist = parts[1].strip()
-
-    metadata = attrs.get("metadata")
-    return TurntableTrack(
-        title=title,
-        artist=artist,
-        album=_meta_get(metadata, "album"),
-        year=_year_from(_meta_get(metadata, "released", "release date", "year")),
-        label=_meta_get(metadata, "label"),
-        genre=_clean(attrs.get("genres")),
-        artwork_url=_clean(attrs.get("artwork_url")),
+    return track_from_attributes(
+        payload.get("attributes", {}) or {},
+        state=state,
+        min_confidence=settings.turntable_min_confidence,
     )

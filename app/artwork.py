@@ -214,15 +214,26 @@ async def _caa_cover(
     variants = ["front-500"] if target_px <= 500 else ["front-1200"]
     variants.append("front")
 
+    best: Optional[bytes] = None
+    best_px = 0
     for variant in variants:
         resp = await _get(
             http,
             f"{_COVERART_URL}/{mbid}/{variant}",
             timeout=_DOWNLOAD_TIMEOUT_SECONDS,
         )
-        if resp is not None and resp.content:
-            return resp.content
-    return None
+        if resp is None or not resp.content:
+            continue
+        px = image_min_side(resp.content)
+        if px > best_px:
+            best, best_px = resp.content, px
+        if px >= target_px:
+            break
+        # The rendition names cap the *longest* side, and sleeve scans are
+        # rarely square (1425x1416 is typical), so "front-500" can measure just
+        # under 500 on its short edge. Falling through to the original keeps a
+        # real scan in play instead of dropping to another provider's art.
+    return best
 
 
 async def _apple_cover(
