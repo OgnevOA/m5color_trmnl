@@ -32,6 +32,7 @@ from .api.ui import router as ui_router
 from .config import Settings, load_device_settings
 from .db import Database
 from .music.recorder import TurntableRecorder
+from .music.shelf import ShelfFile
 from .music.store import MUSIC_SCHEMA, MusicHistory
 from .render.browser import BrowserRenderer
 from .render.worker import PreRenderWorker
@@ -144,6 +145,22 @@ async def _stop_stack(rt: DeviceRuntime) -> None:
     await rt.db.close()
 
 
+def _open_shelf(settings: Settings) -> ShelfFile:
+    """The collection list, seeded from the bundled example on first run.
+
+    It lives in the data directory so it survives image rebuilds and can be
+    edited from the web UI, over SSH, or restored from a backup alike.
+    """
+    path = settings.music_shelf_file
+    if not path.exists():
+        example = Path(__file__).parent / "music" / "shelf.default.txt"
+        with contextlib.suppress(OSError):
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_text(example.read_text(encoding="utf-8"), encoding="utf-8")
+            logger.info("Seeded shelf at %s", path)
+    return ShelfFile(path)
+
+
 async def _start_music_history(
     settings: Settings, http: httpx.AsyncClient, ctx: AppContext
 ) -> None:
@@ -167,6 +184,7 @@ async def _start_music_history(
         gap_minutes=settings.music_play_gap_minutes,
         misfire_tracks=settings.music_misfire_tracks,
         session_gap_minutes=settings.music_session_gap_minutes,
+        shelf=_open_shelf(settings),
         timezone_name=settings.timezone,
     )
     recorder = TurntableRecorder(history, settings, http)

@@ -206,6 +206,41 @@ async def music_stats(
     return JSONResponse(await music.stats(days=days))
 
 
+def _shelf_payload(music: MusicHistory) -> dict:
+    shelf_file = music.shelf
+    if shelf_file is None:
+        return {"text": "", "records": [], "path": None}
+    shelf = shelf_file.load()
+    return {
+        "text": shelf_file.text(),
+        "records": [record.to_dict() for record in shelf],
+        "path": str(shelf_file.path),
+    }
+
+
+@router.get("/music/shelf")
+async def music_shelf(request: Request) -> JSONResponse:
+    """The records you own, as editable text plus the parsed result."""
+    return JSONResponse(_shelf_payload(_music(request)))
+
+
+@router.put("/music/shelf")
+async def music_shelf_save(request: Request) -> JSONResponse:
+    """Replace the shelf. History re-groups on the next read, retroactively."""
+    music = _music(request)
+    if music.shelf is None:
+        raise HTTPException(status_code=503, detail="No shelf file is configured")
+    body = await request.json()
+    text = body.get("text")
+    if not isinstance(text, str):
+        raise HTTPException(status_code=400, detail="Expected a 'text' string")
+    try:
+        music.shelf.save(text)
+    except OSError as exc:
+        raise HTTPException(status_code=500, detail=f"Could not write: {exc}") from exc
+    return JSONResponse(_shelf_payload(music))
+
+
 @router.get("/music/records")
 async def music_records(request: Request) -> JSONResponse:
     """All-time odometer and personal bests, independent of the range filter."""

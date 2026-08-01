@@ -153,6 +153,11 @@ class Settings(BaseSettings):
     #     Larger than the album gap, since swapping records and picking the next
     #     one is still the same sitting.
     music_session_gap_minutes: int = 30
+    #   * music_shelf_path lists the records you actually own. Shazam matches
+    #     recordings rather than pressings, so it answers with compilations and
+    #     reissues; knowing the shelf is what turns that guess into a lookup.
+    #     Blank uses shelf.txt beside the history database.
+    music_shelf_path: str = ""
 
     # MQTT ingest for the listening history. Set mqtt_host to subscribe to the
     # shazam2mqtt bridge directly: the broker is where recognitions actually
@@ -251,6 +256,13 @@ class Settings(BaseSettings):
     @property
     def music_covers_dir(self) -> Path:
         return self.music_dir / "covers"
+
+    @property
+    def music_shelf_file(self) -> Path:
+        """The collection list, in the data directory so it survives rebuilds."""
+        if self.music_shelf_path:
+            return Path(self.music_shelf_path)
+        return self.music_dir / "shelf.txt"
 
     @property
     def night_start_time(self) -> time:

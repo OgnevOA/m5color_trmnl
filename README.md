@@ -379,6 +379,7 @@ match as JSON on `<base>/now_playing/attributes` and a playing flag on
 | `MUSIC_PLAY_GAP_MINUTES` | `15` | Separates "still the same side" from "you put that record on again". |
 | `MUSIC_MISFIRE_TRACKS` | `2` | Stray mid-record matches folded back into the surrounding album. `0` disables. |
 | `MUSIC_SESSION_GAP_MINUTES` | `30` | Separates one sitting from the next, for the longest-session record. |
+| `MUSIC_SHELF_PATH` | `<data>/global/shelf.txt` | The records you own. Seeded on first run; edit it in the Music tab. |
 
 **Albums, not tracks.** On vinyl the album is the unit of listening - you drop
 the needle and a side plays - so consecutive plays of the same record are
@@ -389,16 +390,54 @@ tracks) also keeps a 12-track record from outranking a 6-track one you played
 more often, and measuring a spin end-to-end is far closer to how long the record
 was really on than summing track lengths, since Shazam misses quiet passages.
 
-**Misfires are forgiven.** Shazam regularly matches a track to a compilation or
-a reissue that also carries it, so one song mid-side reports a different album.
-Physically that is nonsense - nobody swaps the record for a single track and
-swaps back - so a short run of foreign matches bookended by the *same* album on
-both sides is attributed to the record actually playing. The correction is
-deliberately narrow: at most `MUSIC_MISFIRE_TRACKS` tracks, no real silence
-inside the run, and both bookends the same album *and* artist, which leaves a
-genuine record change (never sandwiched) alone. Corrected tracks are tagged
-"matched elsewhere" in the expanded spin, with Shazam's own answer in the
-tooltip.
+### The shelf
+
+Shazam identifies *recordings*, not pressings, and on vinyl that difference is
+the whole problem. One side of the Twin Peaks soundtrack answers "Julee Cruise -
+Floating Into the Night" for seven tracks, because those really are the same
+recordings. A double LP arrives as two different albums because the featured
+vocalist changes per track and the reissue is titled differently from the
+original. No amount of string cleaning fixes any of it.
+
+Listing the records you own does, because it turns an open-ended guess into a
+lookup with two dozen possible answers. The list lives at
+`<data>/global/shelf.txt`, one record per line, and is editable from the **Shelf**
+card in the Music tab (or over SSH - it is a plain text file):
+
+```
+The Beatles - Please Please Me
+Pink Floyd - Wish You Were Here
+Pink Floyd - Wish You Were Here (50th Anniversary Edition)
+Angelo Badalamenti - Twin Peaks | Twin Peaks (Soundtrack From the Television Series)
+```
+
+The artist is optional, and everything after a `|` is an alias for releases
+Shazam names differently. Matching tolerates edition suffixes ("Kind of Blue
+(Legacy Edition)"), featured credits ("Jeff Wayne, Richard Burton & David
+Essex"), and near-misses, while keeping deliberately similar entries apart -
+*Greatest Hits* and *Greatest Hits II*, or a record and its anniversary pressing,
+resolve to whichever is more specific.
+
+Tracks that name nothing on the shelf are then attributed to the record playing
+around them, which is what recovers the hard cases: the Twin Peaks side is
+anchored by the two tracks that *did* name the soundtrack, and the seven that
+didn't bracket them. Two guards keep that honest - a stray run is only adopted
+by proximity if it is short and actually adjacent to a known record, and a
+stretch of listening with nothing recognizable in it is left exactly as Shazam
+reported it. So an unlisted record shows up as itself rather than being folded
+into its neighbour; add it to the shelf and it resolves.
+
+Spins identified this way carry a small dot in the timeline, and every adopted
+track is tagged with Shazam's own answer. **Nothing is baked into the stored
+rows** - resolution runs per query, so correcting the shelf re-groups the entire
+history retroactively.
+
+**Misfires without a shelf.** With no list to match against (or for a record not
+on it), a narrower heuristic still applies: a short run of foreign matches
+bookended by the *same* album on both sides is attributed to the record playing.
+At most `MUSIC_MISFIRE_TRACKS` tracks, no real silence inside the run, and both
+bookends the same album *and* artist - which leaves a genuine record change
+(never sandwiched) alone.
 
 **All-time records.** Above the range control - deliberately outside it, since an
 odometer that reset with the date filter would be no odometer at all - sit two

@@ -26,6 +26,7 @@ from zoneinfo import ZoneInfo
 
 from ..db import Database
 from ..home_assistant import TurntableTrack
+from .shelf import ShelfFile, ShelfRecord, resolve_shelf
 
 logger = logging.getLogger(__name__)
 
@@ -132,6 +133,9 @@ class Play:
     #: Shazam's own match looked like a misfire (see :func:`group_sessions`).
     #: Presentation only -- the stored row keeps what Shazam actually said.
     corrected_from: Optional[str] = None
+    #: The record from the shelf this play was resolved to, once
+    #: :func:`~.shelf.resolve_shelf` has run. Also presentation only.
+    shelf: Optional[ShelfRecord] = None
 
     @property
     def duration_seconds(self) -> int:
@@ -164,6 +168,10 @@ class Session:
     cover_id: Optional[str]
     year: Optional[str]
     tracks: list[Play] = field(default_factory=list)
+    #: Identifies the shelf record this spin was resolved to, when the shelf
+    #: recognized it. Spins keyed this way group by record rather than by the
+    #: exact strings Shazam happened to return.
+    shelf_key: Optional[str] = None
 
     @property
     def started_at(self) -> datetime:
@@ -190,6 +198,7 @@ class Session:
             "artist": self.artist,
             "cover_id": self.cover_id,
             "year": self.year,
+            "from_shelf": self.shelf_key is not None,
             "started_at": self.started_at.isoformat(),
             "ended_at": self.ended_at.isoformat(),
             "duration_seconds": self.duration_seconds,
@@ -256,6 +265,11 @@ def group_listening(sessions: list[Session], gap_minutes: int) -> list[Listening
 
 def _same_record(a: Session, b: Session) -> bool:
     """Whether two sessions are the same album by the same artist."""
+    if a.shelf_key or b.shelf_key:
+        # The shelf already decided what these were; don't second-guess it with
+        # string heuristics. (Within one chain of listening the shelf resolves
+        # either every play or none, so this never splits a run in half.)
+        return False
     if not a.album or not b.album:
         return False
     return (
@@ -329,6 +343,25 @@ def _absorb_misfires(
     return result
 
 
+def _adopt_shelf_identity(sessions: list[Session]) -> None:
+    """Take a shelf spin's sleeve and year from a track that actually named it.
+
+    The tracks pulled in by context carry whatever Shazam guessed -- the wrong
+    cover, and a reissue's year. The ones that named the record are the honest
+    source for both.
+    """
+    for session in sessions:
+        if session.shelf_key is None:
+            continue
+        named = next(
+            (track for track in session.tracks if track.corrected_from is None),
+            None,
+        )
+        if named is not None:
+            session.cover_id = named.cover_id
+            session.year = named.year
+
+
 def group_sessions(
     plays: list[Play], gap_minutes: int, misfire_tracks: int = 0
 ) -> list[Session]:
@@ -339,9 +372,11 @@ def group_sessions(
     silent minutes mid-record) does not split the spin, while the same album put
     on again hours later correctly becomes a second one.
 
-    Plays with no album metadata (Shazam does not always return it, and 7"
-    singles genuinely have none) stand alone rather than being merged into
-    whatever happened to play next.
+    Plays already resolved against the shelf group by *record*, so the featured
+    credit changing per track and the reissue's title differing from the
+    original cannot split a side. Everything else falls back to comparing what
+    Shazam returned, where plays with no album metadata (7" singles genuinely
+    have none) stand alone rather than merging into whatever played next.
 
     ``misfire_tracks`` allows up to that many stray mid-record matches to be
     attributed back to the surrounding album -- see :func:`_absorb_misfires`.
@@ -350,26 +385,33 @@ def group_sessions(
     sessions: list[Session] = []
     for play in plays:
         current = sessions[-1] if sessions else None
-        joinable = (
-            current is not None
-            and play.album
-            and current.album
-            and play.album.lower() == current.album.lower()
-            and (play.artist or "").lower() == (current.artist or "").lower()
-            and play.started_at - current.ended_at <= gap
-        )
-        if joinable and current is not None:
-            current.tracks.append(play)
-            continue
+        key = play.shelf.key if play.shelf else None
+        in_reach = current is not None and play.started_at - current.ended_at <= gap
+        if current is not None and in_reach:
+            same = (
+                key == current.shelf_key
+                if key or current.shelf_key
+                else bool(
+                    play.album
+                    and current.album
+                    and play.album.lower() == current.album.lower()
+                    and (play.artist or "").lower() == (current.artist or "").lower()
+                )
+            )
+            if same:
+                current.tracks.append(play)
+                continue
         sessions.append(
             Session(
-                album=play.album,
-                artist=play.artist,
+                album=play.shelf.album if play.shelf else play.album,
+                artist=(play.shelf.artist or play.artist) if play.shelf else play.artist,
                 cover_id=play.cover_id,
                 year=play.year,
+                shelf_key=key,
                 tracks=[play],
             )
         )
+    _adopt_shelf_identity(sessions)
     return _absorb_misfires(sessions, gap, misfire_tracks)
 
 
@@ -384,6 +426,7 @@ class MusicHistory:
         gap_minutes: int = 15,
         misfire_tracks: int = 0,
         session_gap_minutes: int = 30,
+        shelf: Optional["ShelfFile"] = None,
         timezone_name: str = "UTC",
     ) -> None:
         self._db = db
@@ -391,6 +434,7 @@ class MusicHistory:
         self._gap_minutes = gap_minutes
         self._misfire_tracks = misfire_tracks
         self._session_gap_minutes = session_gap_minutes
+        self._shelf = shelf
         try:
             self._tz = ZoneInfo(timezone_name)
         except Exception:
@@ -400,6 +444,20 @@ class MusicHistory:
     @property
     def covers_dir(self) -> Path:
         return self._covers_dir
+
+    @property
+    def shelf(self) -> Optional[ShelfFile]:
+        return self._shelf
+
+    def _group(self, plays: list[Play]) -> list[Session]:
+        """Resolve plays against the shelf, then collapse them into spins.
+
+        Both steps happen per query rather than at record time, so editing the
+        shelf re-groups the entire history -- there is nothing stored to migrate.
+        """
+        if self._shelf is not None:
+            resolve_shelf(plays, self._shelf.load(), self._gap_minutes)
+        return group_sessions(plays, self._gap_minutes, self._misfire_tracks)
 
     # -- writing ------------------------------------------------------------ #
     async def record(
@@ -541,7 +599,7 @@ class MusicHistory:
     ) -> list[dict]:
         """Album spins, newest first, each carrying its ordered tracks."""
         plays = await self._plays_since(days)
-        grouped = group_sessions(plays, self._gap_minutes, self._misfire_tracks)
+        grouped = self._group(plays)
         grouped.reverse()
         window = grouped[offset : offset + limit]
         return [session.to_dict() for session in window]
@@ -565,7 +623,7 @@ class MusicHistory:
         # Re-derive the spin this track belongs to, so the card can show the
         # album context ("track 3 of A Momentary Lapse of Reason").
         recent = await self._plays_since(1)
-        sessions = group_sessions(recent, self._gap_minutes, self._misfire_tracks)
+        sessions = self._group(recent)
         current = sessions[-1] if sessions else None
         if current is not None and current.tracks[-1].id != play.id:
             current = None
@@ -583,7 +641,7 @@ class MusicHistory:
         more often.
         """
         plays = await self._plays_since(days)
-        sessions = group_sessions(plays, self._gap_minutes, self._misfire_tracks)
+        sessions = self._group(plays)
 
         per_day: dict[str, int] = {}
         artists: dict[str, dict] = {}
@@ -657,7 +715,7 @@ class MusicHistory:
             "SELECT * FROM plays ORDER BY started_at ASC, id ASC"
         )
         plays = [self._row_to_play(row) for row in rows]
-        sessions = group_sessions(plays, self._gap_minutes, self._misfire_tracks)
+        sessions = self._group(plays)
         runs = group_listening(sessions, self._session_gap_minutes)
 
         listening_seconds = sum(session.duration_seconds for session in sessions)

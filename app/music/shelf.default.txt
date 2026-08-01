@@ -1,0 +1,38 @@
+# The records on the shelf, one per line.
+#
+#   Artist - Album | alias | alias
+#
+# The artist is optional (a bare album title works), and so are the aliases,
+# which exist for releases Shazam names differently -- a retitling, a
+# soundtrack's full "Original Motion Picture" mouthful, a transliteration.
+#
+# This list is what lets a side be identified at all: Shazam matches
+# recordings, not pressings, so it happily answers with a compilation or
+# another artist's album carrying the same master. Tracks that match nothing
+# here are attributed to the record playing around them, so keeping the list
+# current matters more than anything else -- and editing it re-groups the whole
+# history, since nothing is baked into the stored rows.
+
+The Beatles - Please Please Me
+Miles Davis - Kind of Blue
+Queen - Greatest Hits
+Queen - Greatest Hits II
+King Crimson - In the Court of the Crimson King
+Van der Graaf Generator - Pawn Hearts
+Pink Floyd - The Dark Side of the Moon
+Pink Floyd - Wish You Were Here
+Pink Floyd - Wish You Were Here (50th Anniversary Edition)
+Pink Floyd - A Momentary Lapse of Reason (Remixed & Updated)
+Emerson, Lake & Palmer - The Anthology 1970-1998 | The Anthology
+Era - The Mass
+Enigma - MCMXC a.D.
+Гражданская оборона - Так закалялась сталь
+Гражданская оборона - Всё идёт по плану
+Гражданская оборона - Легенды русского рока
+John Williams - Harry Potter and the Philosopher's Stone | Harry Potter and the Sorcerer's Stone
+Jeff Wayne - Jeff Wayne's Musical Version of The War of The Worlds | The War of the Worlds
+John Williams - Indiana Jones and the Last Crusade
+Angelo Badalamenti - Twin Peaks | Twin Peaks (Soundtrack From the Television Series)
+Mick Gordon - Doom
+Liquid Tension Experiment - Liquid Tension Experiment 3
+Frank Zappa - Apostrophe (')

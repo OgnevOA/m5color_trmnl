@@ -121,6 +121,8 @@ export interface SessionEntry {
   duration_seconds: number;
   track_count: number;
   tracks: Play[];
+  /** Whether the shelf identified this spin, rather than trusting Shazam. */
+  from_shelf: boolean;
 }
 
 export interface NowPlaying {
@@ -165,6 +167,20 @@ export interface LongestSession {
   album_count: number;
   track_count: number;
   albums: { album: string | null; artist: string | null; cover_id: string | null }[];
+}
+
+export interface ShelfRecord {
+  album: string;
+  artist: string | null;
+  aliases: string[];
+  key: string;
+}
+
+/** The collection, as editable text plus what the server parsed out of it. */
+export interface ShelfPayload {
+  text: string;
+  records: ShelfRecord[];
+  path: string | null;
 }
 
 /** All-time figures, deliberately independent of the range filter. */
@@ -268,6 +284,13 @@ export const api = {
       ),
     stats: (days: number) => request<MusicStats>(`/music/stats?days=${days}`),
     records: () => request<MusicRecords>("/music/records"),
+    shelf: () => request<ShelfPayload>("/music/shelf"),
+    saveShelf: (text: string) =>
+      request<ShelfPayload>("/music/shelf", {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ text }),
+      }),
     // Covers are immutable per album id, so this URL is deliberately stable
     // (no cache-buster) -- the browser should reuse them across renders.
     coverUrl: (coverId: string) => `${BASE}/music/cover/${coverId}.jpg`,
