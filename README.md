@@ -456,6 +456,9 @@ lifetime figures:
   the RIAA). At 33⅓ rpm that is ~21.6 m a minute, putting a 20-minute side at
   ~430 m and an hour of listening at ~1.3 km. The assumption is a shelf of 12"
   LPs; 7" singles trace a shorter groove, so a lot of those read a little high.
+  The same distance is also given as a share of the Earth's equatorial
+  circumference - a lap takes some 31,000 hours of playback, so an hour a day
+  covers about 1.2% a year.
 * **Longest sitting.** The longest unbroken run of records - however many
   albums it took - split by `MUSIC_SESSION_GAP_MINUTES`, shown with its date,
   its span and the sleeves in the order they were played.

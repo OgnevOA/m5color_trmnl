@@ -36,15 +36,19 @@ export function Stat({
   value,
   label,
   tone,
+  hint,
 }: {
   value: ReactNode;
   label: string;
   tone?: "success" | "warning" | "danger" | "accent";
+  /** A second reading of the same number, shown under the label. */
+  hint?: ReactNode;
 }) {
   return (
     <div className="stat">
       <div className={`stat-value ${tone ?? ""}`}>{value}</div>
       <div className="stat-label">{label}</div>
+      {hint && <div className="stat-hint">{hint}</div>}
     </div>
   );
 }

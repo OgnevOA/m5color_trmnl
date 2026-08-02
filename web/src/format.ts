@@ -112,6 +112,14 @@ export function distance(metres: number | null | undefined): string {
   return `${km < 100 ? km.toFixed(1) : Math.round(km)} km`;
 }
 
+/** The odometer as a journey: "0.33% around the Earth" (or laps, one day). */
+export function earthShare(percent: number | null | undefined): string {
+  if (!percent) return "not off the mark yet";
+  if (percent >= 100) return `${(percent / 100).toFixed(2)}x around the Earth`;
+  const digits = percent < 1 ? 2 : percent < 10 ? 1 : 0;
+  return `${percent.toFixed(digits)}% around the Earth`;
+}
+
 /** Longer-form listening total for the stat tiles: "12.4 h" / "48 min". */
 export function hoursTotal(seconds: number | null | undefined): string {
   if (!seconds) return "0";

@@ -190,6 +190,8 @@ export interface MusicRecords {
   listening_seconds: number;
   /** Groove length traced by the stylus, in metres. */
   stylus_metres: number;
+  /** That distance as a share of the Earth's circumference. */
+  earth_percent: number;
   since: string | null;
   longest_session: LongestSession | null;
 }

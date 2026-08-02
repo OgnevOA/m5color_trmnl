@@ -88,6 +88,11 @@ STYLUS_METRES_PER_SECOND = (
     2 * math.pi * ((_LP_OUTER_RADIUS_M + _LP_INNER_RADIUS_M) / 2) * _LP_RPM / 60
 )
 
+#: Equatorial circumference (WGS84), for expressing the odometer as a journey.
+#: A lap needs some 31,000 hours of playback, so the figure stays a fraction of
+#: a percent for years -- which is the fun of it.
+EARTH_CIRCUMFERENCE_M = 40_075_017
+
 
 def _utc(value: datetime) -> str:
     """Serialize a datetime as a UTC ISO string."""
@@ -720,11 +725,13 @@ class MusicHistory:
 
         listening_seconds = sum(session.duration_seconds for session in sessions)
         longest = max(runs, key=lambda run: run.duration_seconds, default=None)
+        stylus_metres = listening_seconds * STYLUS_METRES_PER_SECOND
         return {
             "spins": len(sessions),
             "tracks": len(plays),
             "listening_seconds": listening_seconds,
-            "stylus_metres": listening_seconds * STYLUS_METRES_PER_SECOND,
+            "stylus_metres": stylus_metres,
+            "earth_percent": 100 * stylus_metres / EARTH_CIRCUMFERENCE_M,
             "since": plays[0].started_at.isoformat() if plays else None,
             "longest_session": longest.to_dict() if longest else None,
         }

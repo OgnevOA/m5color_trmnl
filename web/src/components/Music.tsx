@@ -16,6 +16,7 @@ import {
   dayKey,
   distance,
   duration,
+  earthShare,
   hoursTotal,
   relativeTime,
   timeOfDay,
@@ -157,6 +158,7 @@ function RecordsPanel({ records }: { records: MusicRecords }) {
           value={distance(records.stylus_metres)}
           label="Stylus travelled"
           tone="accent"
+          hint={earthShare(records.earth_percent)}
         />
         <Stat
           value={longest ? duration(longest.duration_seconds) : "-"}
