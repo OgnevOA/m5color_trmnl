@@ -419,13 +419,20 @@ Essex"), and near-misses, while keeping deliberately similar entries apart -
 resolve to whichever is more specific.
 
 Tracks that name nothing on the shelf are then attributed to the record playing
-around them, which is what recovers the hard cases: the Twin Peaks side is
-anchored by the two tracks that *did* name the soundtrack, and the seven that
-didn't bracket them. Two guards keep that honest - a stray run is only adopted
-by proximity if it is short and actually adjacent to a known record, and a
-stretch of listening with nothing recognizable in it is left exactly as Shazam
-reported it. So an unlisted record shows up as itself rather than being folded
-into its neighbour; add it to the shelf and it resolves.
+around them, spreading by *contiguity* rather than by proximity in time. That
+distinction matters on compilations, where Shazam names the studio album each
+track originally came from and may only recognize the record itself once: a side
+of Queen's *Greatest Hits II* arrives as The Works, The Miracle, Innuendo, and a
+David Bowie best-of, with only the closing track naming the record. Measured
+from that lone match the first track looks half an hour adrift, but nothing
+interrupts the run between them.
+
+A record therefore grows outward until it meets another record, a solid run of
+some unknown album, or a length no single record could have (110 minutes - a
+double LP runs to about ninety). A stretch of listening with nothing
+recognizable in it is left exactly as Shazam reported it. So an unlisted record
+shows up as itself rather than being folded into its neighbour; add it to the
+shelf and it resolves.
 
 Spins identified this way carry a small dot in the timeline, and every adopted
 track is tagged with Shazam's own answer. **Nothing is baked into the stored

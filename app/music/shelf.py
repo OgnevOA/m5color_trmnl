@@ -58,12 +58,17 @@ _CREDIT_TAIL = re.compile(
 _FUZZY_MIN_CHARS = 10
 _FUZZY_RATIO = 0.85
 
-#: How many unrecognized tracks may be attributed to a neighbouring record on
-#: proximity alone. A stray answer or two mid-side is a misfire; a longer run
-#: with no known record anywhere inside it is more likely a record that is
-#: simply not on the list yet, and is better left visibly unidentified than
-#: quietly folded into whatever finished a few minutes earlier.
+#: How many tracks one unrecognized answer may contribute before it stops
+#: looking like a misfire. A compilation that keeps naming the studio album a
+#: track came from does so a track at a time; a solid run of one unknown album
+#: is more likely a record that simply is not on the list yet, and is better
+#: left visibly unidentified than folded into its neighbour.
 _MAX_ADJACENT_TRACKS = 3
+
+#: No single record plays for longer than this. A double LP runs to roughly
+#: ninety minutes, so anything beyond is several records and a backstop against
+#: one known record claiming a whole evening around it.
+_MAX_RECORD = timedelta(minutes=110)
 
 
 def normalize(text: Optional[str]) -> str:
@@ -238,7 +243,7 @@ def resolve_shelf(
             plays[index].started_at - plays[index - 1].ended_at > gap
         )
         if ended:
-            _propagate(plays[start:index], gap)
+            _propagate(plays[start:index])
             start = index
 
 
@@ -263,13 +268,14 @@ class _Block:
     def ended_at(self):
         return self.plays[-1].ended_at
 
-    def distance_to(self, start, end) -> float:
-        """Seconds of daylight between this block and a span (0 if they touch)."""
-        if self.ended_at < start:
-            return (start - self.ended_at).total_seconds()
-        if self.started_at > end:
-            return (self.started_at - end).total_seconds()
-        return 0.0
+    def apply(self) -> None:
+        """Push the block's verdict down onto the plays that lacked one."""
+        if self.record is None:
+            return
+        for play in self.plays:
+            if play.shelf is None:
+                play.shelf = self.record
+                play.corrected_from = play.album or "no album"
 
 
 def _blocks(chain: list["Play"]) -> list[_Block]:
@@ -285,58 +291,81 @@ def _blocks(chain: list["Play"]) -> list[_Block]:
     return blocks
 
 
-def _propagate(chain: list["Play"], gap: timedelta) -> None:
+def _bracketed(blocks: list[_Block], anchored: list[_Block]) -> None:
+    """Claim unknown albums that are playing *through* a known record.
+
+    Blocks reporting the same unknown album are one record however far apart
+    they sit, so when they bracket a known record, that is what was on: the
+    seven tracks a Twin Peaks side reports as "Julee Cruise - Floating Into the
+    Night" surround the two that name the soundtrack. Strong enough evidence to
+    take a whole side at once, which the run-length limit below would not.
+    """
+    groups: dict[str, list[_Block]] = {}
+    for position, block in enumerate(blocks):
+        if block.record is None:
+            # Album-less answers are evidence of nothing, so they are kept apart
+            # from each other (hence the position in the key).
+            groups.setdefault(block.album or f"#{position}", []).append(block)
+
+    for group in groups.values():
+        start, end = group[0].started_at, group[-1].ended_at
+        inside = [a for a in anchored if start <= a.started_at <= end]
+        if not inside or end - start > _MAX_RECORD:
+            continue
+        target = max(inside, key=lambda a: len(a.plays))
+        for block in group:
+            block.record = target.record
+
+
+def _grow(blocks: list[_Block], position: int, step: int) -> None:
+    """Extend one known record outward through the music beside it."""
+    anchor = blocks[position]
+    start, end = anchor.started_at, anchor.ended_at
+    index = position + step
+    while 0 <= index < len(blocks):
+        block = blocks[index]
+        if block.record is not None:
+            if block.record.key != anchor.record.key:
+                break  # another record's territory; the side ended here
+            start, end = min(start, block.started_at), max(end, block.ended_at)
+            index += step
+            continue
+        if len(block.plays) > _MAX_ADJACENT_TRACKS:
+            break
+        grown_start = min(start, block.started_at)
+        grown_end = max(end, block.ended_at)
+        if grown_end - grown_start > _MAX_RECORD:
+            break
+        block.record = anchor.record
+        start, end = grown_start, grown_end
+        index += step
+
+
+def _propagate(chain: list["Play"]) -> None:
     """Attribute unrecognized plays in one chain to the record around them.
 
-    Blocks rather than individual plays, and blocks reporting the *same* unknown
-    album are resolved together however far apart they sit, because a repeated
-    answer is one record: on a Twin Peaks side, the seven tracks Shazam calls
-    "Julee Cruise - Floating Into the Night" bracket the two that name the
-    soundtrack, and it is that bracketing -- not proximity -- that identifies
-    them. Judging plays one at a time would instead hand the first few to
-    whatever record finished a couple of minutes earlier.
+    Works on blocks of consecutive identical answers rather than on individual
+    plays, and spreads by *contiguity* rather than by proximity in time. That
+    distinction is what handles a compilation, where Shazam names the studio
+    album each track originally came from and may only recognize the record
+    itself once, at the very end of the side: measuring from that lone match,
+    the first track looks half an hour adrift, but nothing interrupts the run
+    between them.
+
+    A record therefore extends outward until it meets another record, a solid
+    run of some unknown album, or a length no single record could have.
     """
     blocks = _blocks(chain)
     anchored = [block for block in blocks if block.record is not None]
     if not anchored:
         return  # nothing known was playing; leave the raw answers alone
 
-    groups: dict[str, list[_Block]] = {}
-    for position, block in enumerate(blocks):
-        if block.record is not None:
-            continue
-        # Album-less blocks are kept apart (hence the position in the key);
-        # named ones join their namesakes elsewhere in the chain.
-        groups.setdefault(block.album or f"#{position}", []).append(block)
-
-    for group in groups.values():
-        start, end = group[0].started_at, group[-1].ended_at
-        # An anchor bracketed by the same unknown album is the record being
-        # played through it -- strong enough evidence to take at any length.
-        inside = [a for a in anchored if start <= a.started_at <= end]
-        if inside:
-            target = max(inside, key=lambda a: len(a.plays))
-        else:
-            nearest = min(anchored, key=lambda a: a.distance_to(start, end))
-            too_long = sum(len(b.plays) for b in group) > _MAX_ADJACENT_TRACKS
-            # "Next to" has to mean next to the record itself, not merely
-            # somewhere in the same unbroken stretch of listening -- otherwise
-            # a lone known record anchors a whole evening around it.
-            if too_long or nearest.distance_to(start, end) > gap.total_seconds():
-                continue
-            target = nearest
-        for block in group:
-            for play in block.plays:
-                play.shelf = target.record
-                play.corrected_from = play.album or "no album"
-
-    # A block can also be part-matched (one track named the record, the rest
-    # returned nothing); those inherit from their own block, not the group.
-    for block in anchored:
-        for play in block.plays:
-            if play.shelf is None:
-                play.shelf = block.record
-                play.corrected_from = play.album or "no album"
+    _bracketed(blocks, anchored)
+    for position in [i for i, b in enumerate(blocks) if b.record is not None]:
+        _grow(blocks, position, -1)
+        _grow(blocks, position, 1)
+    for block in blocks:
+        block.apply()
 
 
 class ShelfFile:
