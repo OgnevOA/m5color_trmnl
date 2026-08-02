@@ -3,6 +3,7 @@ import {
   useCallback,
   useContext,
   useEffect,
+  useMemo,
   useState,
   type ReactNode,
 } from "react";
@@ -198,8 +199,11 @@ export function LightboxProvider({ children }: { children: ReactNode }) {
     };
   }, [state, close]);
 
+  // A stable value: consumers put this in effect deps.
+  const api = useMemo(() => ({ open, close }), [open, close]);
+
   return (
-    <LightboxCtx.Provider value={{ open, close }}>
+    <LightboxCtx.Provider value={api}>
       {children}
       {state && (
         <div
@@ -227,6 +231,48 @@ export function LightboxProvider({ children }: { children: ReactNode }) {
   );
 }
 
+// --- Modal -----------------------------------------------------------------
+/** A dialog for content rather than an image; see LightboxProvider for those. */
+export function Modal({
+  title,
+  onClose,
+  footer,
+  children,
+}: {
+  title: ReactNode;
+  onClose: () => void;
+  footer?: ReactNode;
+  children: ReactNode;
+}) {
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key === "Escape") onClose();
+    };
+    window.addEventListener("keydown", onKey);
+    const prev = document.body.style.overflow;
+    document.body.style.overflow = "hidden";
+    return () => {
+      window.removeEventListener("keydown", onKey);
+      document.body.style.overflow = prev;
+    };
+  }, [onClose]);
+
+  return (
+    <div className="lightbox" role="dialog" aria-modal="true" onClick={onClose}>
+      <div className="modal" onClick={(e) => e.stopPropagation()}>
+        <div className="modal-head">
+          <div className="modal-title">{title}</div>
+          <button className="lightbox-close" onClick={onClose} aria-label="Close">
+            &times;
+          </button>
+        </div>
+        <div className="modal-body">{children}</div>
+        {footer && <div className="modal-foot">{footer}</div>}
+      </div>
+    </div>
+  );
+}
+
 // --- Toasts ----------------------------------------------------------------
 type ToastTone = "error" | "success" | "info";
 interface Toast {
@@ -251,8 +297,12 @@ export function ToastProvider({ children }: { children: ReactNode }) {
       setToasts((t) => t.filter((x) => x.id !== id));
     }, 4200);
   }, []);
+
+  // A stable value: consumers put this in effect deps.
+  const api = useMemo(() => ({ push }), [push]);
+
   return (
-    <ToastCtx.Provider value={{ push }}>
+    <ToastCtx.Provider value={api}>
       {children}
       <div className="toasts">
         {toasts.map((t) => (

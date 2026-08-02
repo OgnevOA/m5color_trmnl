@@ -156,7 +156,7 @@ class Settings(BaseSettings):
     #   * music_shelf_path lists the records you actually own. Shazam matches
     #     recordings rather than pressings, so it answers with compilations and
     #     reissues; knowing the shelf is what turns that guess into a lookup.
-    #     Blank uses shelf.txt beside the history database.
+    #     Blank uses shelf.json beside the history database.
     music_shelf_path: str = ""
 
     # MQTT ingest for the listening history. Set mqtt_host to subscribe to the
@@ -262,7 +262,12 @@ class Settings(BaseSettings):
         """The collection list, in the data directory so it survives rebuilds."""
         if self.music_shelf_path:
             return Path(self.music_shelf_path)
-        return self.music_dir / "shelf.txt"
+        return self.music_dir / "shelf.json"
+
+    @property
+    def music_shelf_legacy_file(self) -> Path:
+        """Where the shelf lived before it carried track lists and sleeves."""
+        return self.music_shelf_file.with_name("shelf.txt")
 
     @property
     def night_start_time(self) -> time:

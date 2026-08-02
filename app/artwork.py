@@ -42,10 +42,13 @@ _COVERART_URL = "https://coverartarchive.org/release-group"
 _DEEZER_URL = "https://api.deezer.com/search/album"
 
 #: MusicBrainz asks for a descriptive User-Agent identifying the application.
-_MB_USER_AGENT = "m5color-trmnl/0.1 (e-paper turntable display)"
+MB_USER_AGENT = "m5color-trmnl/0.1 (e-paper turntable display)"
 
-#: MusicBrainz allows ~1 request/second per client; keep a little headroom.
-_MB_MIN_INTERVAL_SECONDS = 1.1
+#: MusicBrainz documents ~1 request/second per client, but answers 503 well
+#: inside that when it is busy, so the spacing is deliberately unhurried. Every
+#: caller here is a background job -- a pre-render or a shelf lookup -- and none
+#: of them is on a path anyone is waiting on.
+_MB_MIN_INTERVAL_SECONDS = 1.5
 
 _LOOKUP_TIMEOUT_SECONDS = 15.0
 _DOWNLOAD_TIMEOUT_SECONDS = 25.0
@@ -130,7 +133,7 @@ def _lucene_escape(value: str) -> str:
     return value.replace('"', " ").replace("\\", " ").strip()
 
 
-async def _get(
+async def http_get(
     http: httpx.AsyncClient,
     url: str,
     *,
@@ -153,9 +156,33 @@ async def _get(
         )
         resp.raise_for_status()
         return resp
-    except Exception as exc:
-        logger.warning("artwork lookup failed (%s): %s", url, exc)
+    except httpx.HTTPStatusError as exc:
+        # A 404 from the Cover Art Archive just means nobody has uploaded a
+        # sleeve for that release group -- routine, not a fault.
+        level = (
+            logging.DEBUG if exc.response.status_code == 404 else logging.WARNING
+        )
+        logger.log(level, "lookup failed (%s): %s", url, exc)
         return None
+    except Exception as exc:
+        logger.warning("lookup failed (%s): %s", url, exc)
+        return None
+
+
+async def mb_throttle() -> None:
+    """Wait until the next MusicBrainz request is allowed.
+
+    One limiter for the whole process: the shelf catalogue searches the same API
+    as the cover lookup, and MusicBrainz counts requests per client, not per
+    module. Callers hold no lock afterwards, so this paces requests rather than
+    serializing them end to end.
+    """
+    global _mb_last_request
+    async with _mb_lock:
+        wait = _MB_MIN_INTERVAL_SECONDS - (time.monotonic() - _mb_last_request)
+        if wait > 0:
+            await asyncio.sleep(wait)
+        _mb_last_request = time.monotonic()
 
 
 # --------------------------------------------------------------------------- #
@@ -165,26 +192,19 @@ async def _musicbrainz_release_group(
     http: httpx.AsyncClient, artist: str, album: str
 ) -> Optional[str]:
     """Release-group MBID for an artist+album, or ``None`` (cached either way)."""
-    global _mb_last_request
-
     key = f"{artist.lower()}|{album.lower()}"
     cached = _cache_get(_mbid_cache, key)
     if cached is not _MISS:
         return cached
 
-    # Serialize and space out MusicBrainz calls to respect their rate limit.
-    async with _mb_lock:
-        wait = _MB_MIN_INTERVAL_SECONDS - (time.monotonic() - _mb_last_request)
-        if wait > 0:
-            await asyncio.sleep(wait)
-        _mb_last_request = time.monotonic()
+    await mb_throttle()
 
     query = f'artist:"{_lucene_escape(artist)}" AND releasegroup:"{_lucene_escape(album)}"'
-    resp = await _get(
+    resp = await http_get(
         http,
         _MUSICBRAINZ_URL,
         params={"query": query, "fmt": "json", "limit": 1},
-        headers={"User-Agent": _MB_USER_AGENT},
+        headers={"User-Agent": MB_USER_AGENT},
     )
 
     mbid: Optional[str] = None
@@ -201,23 +221,29 @@ async def _musicbrainz_release_group(
     return mbid
 
 
-async def _caa_cover(
-    http: httpx.AsyncClient, artist: str, album: str, target_px: int
+async def caa_front(
+    http: httpx.AsyncClient, mbid: str, target_px: int
 ) -> Optional[bytes]:
-    """Front cover scan from the Cover Art Archive, or ``None``."""
-    mbid = await _musicbrainz_release_group(http, artist, album)
-    if not mbid:
-        return None
+    """Front cover scan for a known release-group MBID, or ``None``.
 
+    Split out from the search path so callers that already hold an MBID -- the
+    shelf, whose records are added by picking a specific release group -- can
+    fetch the sleeve without spending a MusicBrainz search on it.
+    """
     # CAA publishes fixed thumbnail renditions; pick the smallest that covers
     # the panel, then fall back to the full-size original.
-    variants = ["front-500"] if target_px <= 500 else ["front-1200"]
+    if target_px <= 250:
+        variants = ["front-250"]
+    elif target_px <= 500:
+        variants = ["front-500"]
+    else:
+        variants = ["front-1200"]
     variants.append("front")
 
     best: Optional[bytes] = None
     best_px = 0
     for variant in variants:
-        resp = await _get(
+        resp = await http_get(
             http,
             f"{_COVERART_URL}/{mbid}/{variant}",
             timeout=_DOWNLOAD_TIMEOUT_SECONDS,
@@ -236,11 +262,21 @@ async def _caa_cover(
     return best
 
 
+async def _caa_cover(
+    http: httpx.AsyncClient, artist: str, album: str, target_px: int
+) -> Optional[bytes]:
+    """Front cover scan from the Cover Art Archive, or ``None``."""
+    mbid = await _musicbrainz_release_group(http, artist, album)
+    if not mbid:
+        return None
+    return await caa_front(http, mbid, target_px)
+
+
 async def _apple_cover(
     http: httpx.AsyncClient, artwork_url: str, target_px: int
 ) -> Optional[bytes]:
     """Shazam's own Apple artwork, upsized as far as the master allows."""
-    resp = await _get(
+    resp = await http_get(
         http,
         apple_url_at(artwork_url, target_px),
         timeout=_DOWNLOAD_TIMEOUT_SECONDS,
@@ -253,7 +289,7 @@ async def _deezer_cover(
 ) -> Optional[bytes]:
     """Deezer's 1000x1000 ``cover_xl`` for an artist+album, or ``None``."""
     query = f'artist:"{_lucene_escape(artist)}" album:"{_lucene_escape(album)}"'
-    resp = await _get(http, _DEEZER_URL, params={"q": query, "limit": 1})
+    resp = await http_get(http, _DEEZER_URL, params={"q": query, "limit": 1})
     if resp is None:
         return None
     try:
@@ -265,7 +301,7 @@ async def _deezer_cover(
     if not cover:
         return None
 
-    art = await _get(http, cover, timeout=_DOWNLOAD_TIMEOUT_SECONDS)
+    art = await http_get(http, cover, timeout=_DOWNLOAD_TIMEOUT_SECONDS)
     return art.content if art is not None else None
 
 

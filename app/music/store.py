@@ -177,6 +177,9 @@ class Session:
     #: recognized it. Spins keyed this way group by record rather than by the
     #: exact strings Shazam happened to return.
     shelf_key: Optional[str] = None
+    #: The record itself, when there is one -- its sleeve and year outrank
+    #: anything Shazam attached to the individual tracks.
+    shelf: Optional[ShelfRecord] = None
 
     @property
     def started_at(self) -> datetime:
@@ -349,14 +352,21 @@ def _absorb_misfires(
 
 
 def _adopt_shelf_identity(sessions: list[Session]) -> None:
-    """Take a shelf spin's sleeve and year from a track that actually named it.
+    """Give a shelf spin the record's own sleeve and year.
 
     The tracks pulled in by context carry whatever Shazam guessed -- the wrong
-    cover, and a reissue's year. The ones that named the record are the honest
-    source for both.
+    cover, and a reissue's year. Where the shelf holds a sleeve of its own that
+    settles it, and settles it the same way every time the record goes on, so a
+    timeline shows one album its one cover. Otherwise the honest fallback is a
+    track that actually named the record.
     """
     for session in sessions:
         if session.shelf_key is None:
+            continue
+        record = session.shelf
+        if record is not None and record.has_cover:
+            session.cover_id = record.art_id
+            session.year = str(record.year) if record.year else session.year
             continue
         named = next(
             (track for track in session.tracks if track.corrected_from is None),
@@ -413,6 +423,7 @@ def group_sessions(
                 cover_id=play.cover_id,
                 year=play.year,
                 shelf_key=key,
+                shelf=play.shelf,
                 tracks=[play],
             )
         )
@@ -734,4 +745,42 @@ class MusicHistory:
             "earth_percent": 100 * stylus_metres / EARTH_CIRCUMFERENCE_M,
             "since": plays[0].started_at.isoformat() if plays else None,
             "longest_session": longest.to_dict() if longest else None,
+        }
+
+    async def shelf_play_counts(self) -> dict[str, dict]:
+        """How much each record on the shelf has actually been played.
+
+        Keyed by shelf key, all-time. Grouping is the same query-time pass the
+        timeline uses, so these counts agree with it by construction -- and, for
+        the same reason, correcting the shelf corrects them retroactively.
+        """
+        rows = await self._db.fetchall(
+            "SELECT * FROM plays ORDER BY started_at ASC, id ASC"
+        )
+        sessions = self._group([self._row_to_play(row) for row in rows])
+
+        counts: dict[str, dict] = {}
+        for session in sessions:
+            if session.shelf_key is None:
+                continue
+            entry = counts.setdefault(
+                session.shelf_key,
+                {"spins": 0, "tracks": 0, "seconds": 0, "first": None, "last": None},
+            )
+            entry["spins"] += 1
+            entry["tracks"] += len(session.tracks)
+            entry["seconds"] += session.duration_seconds
+            started, ended = session.started_at, session.ended_at
+            if entry["first"] is None or started < entry["first"]:
+                entry["first"] = started
+            if entry["last"] is None or ended > entry["last"]:
+                entry["last"] = ended
+
+        return {
+            key: {
+                **entry,
+                "first": entry["first"].isoformat() if entry["first"] else None,
+                "last": entry["last"].isoformat() if entry["last"] else None,
+            }
+            for key, entry in counts.items()
         }

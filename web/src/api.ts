@@ -169,18 +169,56 @@ export interface LongestSession {
   albums: { album: string | null; artist: string | null; cover_id: string | null }[];
 }
 
+/** How much a record has actually been played, all-time. */
+export interface ShelfPlays {
+  spins: number;
+  tracks: number;
+  seconds: number;
+  first: string | null;
+  last: string | null;
+}
+
 export interface ShelfRecord {
   album: string;
   artist: string | null;
   aliases: string[];
   key: string;
+  year: number | null;
+  tracks: string[];
+  alt_tracks: string[];
+  label: string | null;
+  format: string | null;
+  discs: number;
+  mb_release_group: string | null;
+  mb_release: string | null;
+  has_cover: boolean;
+  /** Whether the catalogue has been consulted about this record yet. */
+  enriched: boolean;
+  plays: ShelfPlays | null;
 }
 
-/** The collection, as editable text plus what the server parsed out of it. */
+/** The collection, as records plus the editable text form of the same thing. */
 export interface ShelfPayload {
   text: string;
   records: ShelfRecord[];
   path: string | null;
+}
+
+/** A possible answer to a catalogue search, before it joins the shelf. */
+export interface Candidate {
+  id: string;
+  album: string;
+  artist: string;
+  year: number | null;
+  type: string | null;
+}
+
+export interface ShelfEdit {
+  album?: string;
+  artist?: string | null;
+  aliases?: string[];
+  release_group_id?: string | null;
+  refresh?: boolean;
 }
 
 /** All-time figures, deliberately independent of the range filter. */
@@ -293,8 +331,43 @@ export const api = {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({ text }),
       }),
+    searchCatalogue: (q: string, artist = "") =>
+      request<{ results: Candidate[] }>(
+        `/music/catalogue/search?q=${encodeURIComponent(q)}` +
+          `&artist=${encodeURIComponent(artist)}`,
+      ).then((r) => r.results),
+    addRecord: (body: {
+      album: string;
+      artist?: string | null;
+      aliases?: string[];
+      release_group_id?: string | null;
+    }) =>
+      request<{ record: ShelfRecord; shelf: ShelfPayload }>(
+        "/music/shelf/records",
+        {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(body),
+        },
+      ),
+    editRecord: (key: string, body: ShelfEdit) =>
+      request<{ record: ShelfRecord; shelf: ShelfPayload }>(
+        `/music/shelf/records/${encodeURIComponent(key)}`,
+        {
+          method: "PATCH",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(body),
+        },
+      ),
+    removeRecord: (key: string) =>
+      request<{ shelf: ShelfPayload }>(
+        `/music/shelf/records/${encodeURIComponent(key)}`,
+        { method: "DELETE" },
+      ),
     // Covers are immutable per album id, so this URL is deliberately stable
     // (no cache-buster) -- the browser should reuse them across renders.
     coverUrl: (coverId: string) => `${BASE}/music/cover/${coverId}.jpg`,
+    candidateCoverUrl: (releaseGroupId: string) =>
+      `${BASE}/music/catalogue/cover/${releaseGroupId}.jpg`,
   },
 };

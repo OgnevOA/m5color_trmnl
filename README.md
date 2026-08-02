@@ -117,6 +117,13 @@ python client.py --loop                # repeat; press Enter to wake
 
 The mock display image is written to `mock_display/current.png`.
 
+The shelf decides which record a play is filed under, and gets it wrong
+quietly, so its logic has a check script. It needs neither network nor server:
+
+```bash
+PYTHONPATH=. python scripts/check_music_shelf.py
+```
+
 ## Web control panel
 
 A React single-page control panel is served by the same process at the site
@@ -379,7 +386,7 @@ match as JSON on `<base>/now_playing/attributes` and a playing flag on
 | `MUSIC_PLAY_GAP_MINUTES` | `15` | Separates "still the same side" from "you put that record on again". |
 | `MUSIC_MISFIRE_TRACKS` | `2` | Stray mid-record matches folded back into the surrounding album. `0` disables. |
 | `MUSIC_SESSION_GAP_MINUTES` | `30` | Separates one sitting from the next, for the longest-session record. |
-| `MUSIC_SHELF_PATH` | `<data>/global/shelf.txt` | The records you own. Seeded on first run; edit it in the Music tab. |
+| `MUSIC_SHELF_PATH` | `<data>/global/shelf.json` | The records you own. Seeded on first run; edit it in the Music tab. |
 
 **Albums, not tracks.** On vinyl the album is the unit of listening - you drop
 the needle and a side plays - so consecutive plays of the same record are
@@ -400,9 +407,10 @@ vocalist changes per track and the reissue is titled differently from the
 original. No amount of string cleaning fixes any of it.
 
 Listing the records you own does, because it turns an open-ended guess into a
-lookup with two dozen possible answers. The list lives at
-`<data>/global/shelf.txt`, one record per line, and is editable from the **Shelf**
-card in the Music tab (or over SSH - it is a plain text file):
+lookup with two dozen possible answers. The **Shelf** card in the Music tab is a
+cover grid: type an album and an artist, pick from the search results, and the
+record joins the shelf. There is a bulk text mode behind *Edit as text* for
+typing a collection in one go, one record per line:
 
 ```
 The Beatles - Please Please Me
@@ -412,11 +420,36 @@ Angelo Badalamenti - Twin Peaks | Twin Peaks (Soundtrack From the Television Ser
 ```
 
 The artist is optional, and everything after a `|` is an alias for releases
-Shazam names differently. Matching tolerates edition suffixes ("Kind of Blue
-(Legacy Edition)"), featured credits ("Jeff Wayne, Richard Burton & David
-Essex"), and near-misses, while keeping deliberately similar entries apart -
-*Greatest Hits* and *Greatest Hits II*, or a record and its anniversary pressing,
-resolve to whichever is more specific.
+Shazam names differently.
+
+**What the catalogue fills in.** A name is only what a record is *called*; the
+track list is what is *on* it, and that identifies a play outright. So every
+record is looked up in MusicBrainz in the background - sleeve, year, label,
+pressing and track list - a second or so apart, since that is the rate limit.
+Nothing waits for it: a record works from the moment you add it, and the sleeve
+and tracks appear underneath as they arrive. Open a record to see the pressing
+that was chosen and its track list, correct the name, or press *Re-read details*
+to look it up again. The result is stored at `<data>/global/shelf.json`; an
+existing `shelf.txt` is migrated on first run.
+
+Two guesses are made carefully, because both decide where future listening gets
+filed. Of the pressings in a release group - promo singles, radio edits,
+hundred-track anniversary boxes - the one taken is the track count most
+pressings agree on, preferring vinyl and the earliest year: the album rather
+than its reissue. And a search hit is only accepted unasked when it is
+recognisably the record asked for. A subtitle or an edition is the same record
+("Twin Peaks: Limited Event Series Soundtrack", "Kind of Blue (Legacy
+Edition)"), but a word that *names* something is not, so *Doom* declines to be
+*Doom Eternal* and *Greatest Hits* declines to be *Greatest Hits II*; those wait
+to be picked by hand rather than quietly attaching the wrong track list.
+
+**Matching a play.** A play names a shelf record by its album title, tolerating
+edition suffixes, featured credits ("Jeff Wayne, Richard Burton & David Essex")
+and near-misses - or, failing that, by its track title, which is what rescues
+the cases the album name cannot. "Under Pressure" credited to "Queen & David
+Bowie" is track two of *Greatest Hits II*; a whole side of *Twin Peaks* that
+never once names the soundtrack is still its own tracks in order. A track sitting
+on two records you own names neither, and is left alone.
 
 Tracks that name nothing on the shelf are then attributed to the record playing
 around them, spreading by *contiguity* rather than by proximity in time. That

@@ -13,6 +13,9 @@ whatever Shazam actually said:
 1. **Direct match** -- a play whose album (or a listed alias) names a record on
    the shelf is pinned to it, tolerating edition suffixes ("(Collector's
    Edition)") and featured credits ("Jeff Wayne, Richard Burton & David Essex").
+   Failing that, a play whose *track* appears on exactly one record you own is
+   pinned to that record, whatever Shazam decided to call the album: "Under
+   Pressure" credited to "Queen & David Bowie" is track two of Greatest Hits II.
 2. **Context** -- plays matching nothing are attributed to the shelf record
    playing around them, propagating through an unbroken chain of recognitions.
    This is what recovers the hard cases: seven tracks of a Twin Peaks side
@@ -27,9 +30,10 @@ to add it to the shelf, after which history re-groups itself.
 from __future__ import annotations
 
 import difflib
+import json
 import logging
 import re
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from datetime import timedelta
 from pathlib import Path
 from typing import TYPE_CHECKING, Iterable, Iterator, Optional
@@ -70,6 +74,11 @@ _MAX_ADJACENT_TRACKS = 3
 #: one known record claiming a whole evening around it.
 _MAX_RECORD = timedelta(minutes=110)
 
+#: Shortest track title admitted to the match index. "Intro", "Reprise" and
+#: their like appear on half the shelf, so identifying a record by them would be
+#: worse than not identifying it at all.
+_MIN_TRACK_CHARS = 5
+
 
 def normalize(text: Optional[str]) -> str:
     """Casefold and strip punctuation, for comparison only."""
@@ -106,12 +115,14 @@ def _is_prefix(short: str, long: str) -> bool:
     return len(long) == len(short) or long[len(short)] == " "
 
 
-def _titles_match(shelf_title: str, played: str) -> bool:
+def titles_match(shelf_title: str, played: str) -> bool:
     """Whether a played album names a shelf title.
 
     Prefix rather than substring, in both directions: it lets "Kind of Blue"
     absorb "(Legacy Edition)" and "Doom" absorb "(Original Game Soundtrack)"
     without letting "Hits" match everything on the shelf.
+
+    Both arguments must already be :func:`normalize`d.
     """
     if not shelf_title or not played:
         return False
@@ -127,20 +138,66 @@ def _titles_match(shelf_title: str, played: str) -> bool:
 
 @dataclass
 class ShelfRecord:
-    """One record you own."""
+    """One record you own.
+
+    The name is what you type; everything below ``aliases`` is what the
+    catalogue filled in afterwards, and all of it is optional -- a record with
+    nothing but a title still works exactly as the shelf always has.
+    """
 
     album: str
     artist: Optional[str] = None
     #: Extra titles that mean this record. The escape hatch for releases Shazam
     #: names differently, e.g. the US "Sorcerer's Stone" retitling.
     aliases: tuple[str, ...] = ()
+
+    # -- filled in from MusicBrainz ----------------------------------------- #
+    year: Optional[int] = None
+    #: The pressing's own track list, in order.
+    tracks: tuple[str, ...] = ()
+    #: Titles the album carries on other editions -- a CD splitting a banded LP
+    #: side, say. Not shown, but they identify a play just as well.
+    alt_tracks: tuple[str, ...] = ()
+    label: Optional[str] = None
+    format: Optional[str] = None
+    discs: int = 1
+    mb_release_group: Optional[str] = None
+    mb_release: Optional[str] = None
+    #: Set once a sleeve has been fetched and cached; see :meth:`art_id`.
+    has_cover: bool = False
+
     key: str = field(init=False)
     titles: tuple[str, ...] = field(init=False)
+    #: Normalized track titles, for identifying a play by what is on the record
+    #: rather than by what Shazam called the album.
+    track_keys: frozenset[str] = field(init=False)
 
     def __post_init__(self) -> None:
         self.key = normalize(f"{self.artist or ''} {self.album}")
         seen = [normalize(self.album), *(normalize(a) for a in self.aliases)]
         self.titles = tuple(dict.fromkeys(t for t in seen if t))
+        self.track_keys = frozenset(
+            key
+            for key in (
+                normalize(title) for title in (*self.tracks, *self.alt_tracks)
+            )
+            if len(key) >= _MIN_TRACK_CHARS
+        )
+
+    @property
+    def art_id(self) -> str:
+        """Cover id for this record, in the same store the plays use."""
+        return f"shelf-{self.key}"
+
+    @property
+    def enriched(self) -> bool:
+        """Whether the catalogue has been consulted about this record."""
+        return bool(self.mb_release_group)
+
+    def line(self) -> str:
+        """This record as a shelf-file line, the format you can paste in."""
+        head = f"{self.artist} - {self.album}" if self.artist else self.album
+        return " | ".join([head, *self.aliases])
 
     def to_dict(self) -> dict:
         return {
@@ -148,7 +205,37 @@ class ShelfRecord:
             "artist": self.artist,
             "aliases": list(self.aliases),
             "key": self.key,
+            "year": self.year,
+            "tracks": list(self.tracks),
+            "alt_tracks": list(self.alt_tracks),
+            "label": self.label,
+            "format": self.format,
+            "discs": self.discs,
+            "mb_release_group": self.mb_release_group,
+            "mb_release": self.mb_release,
+            "has_cover": self.has_cover,
+            "enriched": self.enriched,
         }
+
+    @classmethod
+    def from_dict(cls, data: dict) -> "ShelfRecord":
+        album = (data.get("album") or "").strip()
+        if not album:
+            raise ValueError("a shelf record needs an album title")
+        return cls(
+            album=album,
+            artist=(data.get("artist") or None),
+            aliases=tuple(data.get("aliases") or ()),
+            year=data.get("year"),
+            tracks=tuple(data.get("tracks") or ()),
+            alt_tracks=tuple(data.get("alt_tracks") or ()),
+            label=data.get("label"),
+            format=data.get("format"),
+            discs=int(data.get("discs") or 1),
+            mb_release_group=data.get("mb_release_group"),
+            mb_release=data.get("mb_release"),
+            has_cover=bool(data.get("has_cover")),
+        )
 
 
 def _parse_line(line: str) -> Optional[ShelfRecord]:
@@ -175,6 +262,10 @@ class Shelf:
 
     def __init__(self, records: Iterable[ShelfRecord] = ()) -> None:
         self.records = list(records)
+        self._by_track: dict[str, list[ShelfRecord]] = {}
+        for record in self.records:
+            for key in record.track_keys:
+                self._by_track.setdefault(key, []).append(record)
 
     def __len__(self) -> int:
         return len(self.records)
@@ -185,15 +276,34 @@ class Shelf:
     def __iter__(self) -> Iterator[ShelfRecord]:
         return iter(self.records)
 
+    def get(self, key: str) -> Optional[ShelfRecord]:
+        return next((r for r in self.records if r.key == key), None)
+
     @classmethod
     def parse(cls, text: str) -> "Shelf":
         records = [rec for rec in map(_parse_line, text.splitlines()) if rec]
         return cls(records)
 
     def match(
+        self,
+        album: Optional[str],
+        artist: Optional[str],
+        title: Optional[str] = None,
+    ) -> Optional[ShelfRecord]:
+        """The record this answer belongs to, or ``None``.
+
+        The album name is tried first, then the track. Both are worth having:
+        the album name identifies a record whose track list nobody has fetched,
+        while the track identifies one whose album name Shazam got wrong -- and
+        it gets it wrong constantly, since a recording appears on every
+        compilation it was ever licensed to.
+        """
+        return self._by_album(album, artist) or self._by_title(title)
+
+    def _by_album(
         self, album: Optional[str], artist: Optional[str]
     ) -> Optional[ShelfRecord]:
-        """The record this answer names, or ``None``.
+        """The record this album name means.
 
         Where several fit, the most specific wins -- otherwise "Wish You Were
         Here" would swallow the 50th anniversary pressing sitting next to it on
@@ -209,13 +319,27 @@ class Shelf:
             if not artists_compatible(record.artist, artist):
                 continue
             for title in record.titles:
-                if not _titles_match(title, played):
+                if not titles_match(title, played):
                     continue
                 score = (title == played, len(title))
                 if best is None or score > best_score:
                     best, best_score = record, score
                 break
         return best
+
+    def _by_title(self, title: Optional[str]) -> Optional[ShelfRecord]:
+        """The record carrying this track, if exactly one on the shelf does.
+
+        Deliberately not artist-aware: the whole point is to catch the plays
+        where the credit is wrong or incidental -- "Under Pressure" arrives as
+        "Queen & David Bowie" and a soundtrack's performers are nobody's idea of
+        the album artist. The track title is the evidence.
+
+        A title on two owned records proves nothing on its own, so it is left to
+        the surrounding context, which knows which of them was on.
+        """
+        found = self._by_track.get(normalize(title) or "\0")
+        return found[0] if found and len(found) == 1 else None
 
 
 def resolve_shelf(
@@ -231,7 +355,7 @@ def resolve_shelf(
         return
 
     for play in plays:
-        play.shelf = shelf.match(play.album, play.artist)
+        play.shelf = shelf.match(play.album, play.artist, play.title)
 
     # A chain is an unbroken stretch of listening: every play within the album
     # gap of the one before it. Silence longer than that ends the record, so
@@ -371,9 +495,12 @@ def _propagate(chain: list["Play"]) -> None:
 class ShelfFile:
     """The shelf as an editable file, re-read whenever it changes on disk.
 
-    A plain text file rather than a table: it is two dozen lines that change a
-    few times a year, and this way it can be edited in the web UI, over SSH, or
-    kept in a backup, with the same result.
+    A file rather than a table: it is two dozen records that change a few times
+    a year, and this way it can be edited in the web UI, over SSH, or restored
+    from a backup, with the same result. JSON, because a record now carries its
+    track list; the line format it grew out of is still accepted, both to
+    migrate an existing shelf and because pasting a list of albums remains the
+    quickest way to fill one in.
     """
 
     def __init__(self, path: Path | str) -> None:
@@ -386,10 +513,8 @@ class ShelfFile:
         return self._path
 
     def text(self) -> str:
-        try:
-            return self._path.read_text(encoding="utf-8")
-        except OSError:
-            return ""
+        """The shelf in the line format, which is what the text editor shows."""
+        return "\n".join(record.line() for record in self.load())
 
     def load(self) -> Shelf:
         """The current shelf, re-parsed only when the file has changed."""
@@ -401,13 +526,72 @@ class ShelfFile:
             return self._shelf
 
         if stamp != self._stamp:
-            self._shelf = Shelf.parse(self.text())
+            self._shelf = self._read()
             self._stamp = stamp
-            logger.info("Shelf loaded: %d records from %s", len(self._shelf), self._path)
+            logger.info(
+                "Shelf loaded: %d records from %s", len(self._shelf), self._path
+            )
         return self._shelf
 
-    def save(self, text: str) -> Shelf:
+    def _read(self) -> Shelf:
+        try:
+            raw = self._path.read_text(encoding="utf-8")
+        except OSError as exc:
+            logger.warning("Could not read shelf %s: %s", self._path, exc)
+            return Shelf()
+
+        stripped = raw.lstrip()
+        if not stripped.startswith(("[", "{")):
+            return Shelf.parse(raw)  # the original line format
+
+        try:
+            data = json.loads(raw)
+        except ValueError as exc:
+            logger.error("Shelf %s is not valid JSON: %s", self._path, exc)
+            return Shelf()
+
+        entries = data.get("records", []) if isinstance(data, dict) else data
+        records: list[ShelfRecord] = []
+        for entry in entries or []:
+            try:
+                records.append(ShelfRecord.from_dict(entry))
+            except (AttributeError, TypeError, ValueError) as exc:
+                logger.warning("Skipping malformed shelf entry %r: %s", entry, exc)
+        return Shelf(records)
+
+    def write(self, records: Iterable[ShelfRecord]) -> Shelf:
+        """Replace the shelf with these records."""
+        shelf = Shelf(records)
+        payload = {"records": [record.to_dict() for record in shelf]}
         self._path.parent.mkdir(parents=True, exist_ok=True)
-        self._path.write_text(text, encoding="utf-8")
+        tmp = self._path.with_suffix(self._path.suffix + ".tmp")
+        tmp.write_text(
+            json.dumps(payload, ensure_ascii=False, indent=2) + "\n", encoding="utf-8"
+        )
+        tmp.replace(self._path)
         self._stamp = None
         return self.load()
+
+    def save(self, text: str) -> Shelf:
+        """Replace the shelf from the line format, keeping what we know.
+
+        Editing the text is how you rename or reorder records, not how you throw
+        their track lists away, so anything already looked up survives a save
+        under the same key.
+        """
+        known = {record.key: record for record in self.load()}
+        merged: list[ShelfRecord] = []
+        for record in Shelf.parse(text):
+            existing = known.get(record.key)
+            if existing is None:
+                merged.append(record)
+                continue
+            merged.append(
+                replace(
+                    existing,
+                    album=record.album,
+                    artist=record.artist,
+                    aliases=record.aliases,
+                )
+            )
+        return self.write(merged)

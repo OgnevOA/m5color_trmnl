@@ -1,0 +1,60 @@
+{
+  "records": [
+    {
+      "album": "Help!",
+      "artist": "The Beatles",
+      "aliases": [],
+      "key": "the beatles help",
+      "year": null,
+      "tracks": [],
+      "alt_tracks": [],
+      "label": null,
+      "format": null,
+      "discs": 1,
+      "mb_release_group": null,
+      "mb_release": null,
+      "has_cover": false,
+      "enriched": false
+    },
+    {
+      "album": "Greatest Hits II",
+      "artist": "Queen",
+      "aliases": [],
+      "key": "queen greatest hits ii",
+      "year": 1991,
+      "tracks": [
+        "A Kind of Magic",
+        "Under Pressure",
+        "Radio Ga Ga"
+      ],
+      "alt_tracks": [
+        "Hammer to Fall"
+      ],
+      "label": "Parlophone",
+      "format": "2 x 12\" Vinyl",
+      "discs": 2,
+      "mb_release_group": "152499ea-d489-386a-bfde-f632dcc950f3",
+      "mb_release": null,
+      "has_cover": true,
+      "enriched": true
+    },
+    {
+      "album": "Harry Potter and the Philosopher's Stone",
+      "artist": "John Williams",
+      "aliases": [
+        "Harry Potter and the Sorcerer's Stone"
+      ],
+      "key": "john williams harry potter and the philosopher s stone",
+      "year": null,
+      "tracks": [],
+      "alt_tracks": [],
+      "label": null,
+      "format": null,
+      "discs": 1,
+      "mb_release_group": null,
+      "mb_release": null,
+      "has_cover": false,
+      "enriched": false
+    }
+  ]
+}

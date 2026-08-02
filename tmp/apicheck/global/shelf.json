@@ -1,0 +1,36 @@
+{
+  "records": [
+    {
+      "album": "Greatest Hits II",
+      "artist": "Queen",
+      "aliases": [],
+      "key": "queen greatest hits ii",
+      "year": null,
+      "tracks": [],
+      "alt_tracks": [],
+      "label": null,
+      "format": null,
+      "discs": 1,
+      "mb_release_group": null,
+      "mb_release": null,
+      "has_cover": false,
+      "enriched": false
+    },
+    {
+      "album": "Kind of Blue",
+      "artist": "Miles Davis",
+      "aliases": [],
+      "key": "miles davis kind of blue",
+      "year": null,
+      "tracks": [],
+      "alt_tracks": [],
+      "label": null,
+      "format": null,
+      "discs": 1,
+      "mb_release_group": null,
+      "mb_release": null,
+      "has_cover": false,
+      "enriched": false
+    }
+  ]
+}

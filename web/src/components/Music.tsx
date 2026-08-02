@@ -6,10 +6,11 @@ import {
   type NowPlaying,
   type Play,
   type SessionEntry,
-  type ShelfPayload,
 } from "../api";
-import { Card, Stat, Segmented, Button, useLightbox, useToast } from "../ui";
+import { Button, Card, Stat, Segmented, useLightbox } from "../ui";
 import { BarChart, Donut, Legend, PALETTE, type Slice } from "./charts";
+import { Cover as CoverImage } from "./Cover";
+import { Shelf } from "./Shelf";
 import {
   calendarDate,
   dayHeading,
@@ -45,7 +46,7 @@ const ARTIST_COLORS = [
   PALETTE.gray,
 ];
 
-/** Album art, falling back to a lettered placeholder while unresolved. */
+/** A cached album sleeve by cover id, or a lettered placeholder. */
 function Cover({
   coverId,
   alt,
@@ -57,29 +58,11 @@ function Cover({
   size: "sm" | "lg";
   onClick?: (e: React.MouseEvent) => void;
 }) {
-  const [failed, setFailed] = useState(false);
-  const cls = `cover cover-${size}${onClick ? " clickable" : ""}`;
-
-  if (!coverId || failed) {
-    return (
-      <div
-        className={`${cls} cover-empty`}
-        onClick={onClick}
-        aria-label={alt}
-        title={alt}
-      >
-        <span>{alt.slice(0, 1).toUpperCase() || "?"}</span>
-      </div>
-    );
-  }
   return (
-    <img
-      className={cls}
-      src={api.music.coverUrl(coverId)}
+    <CoverImage
+      src={coverId ? api.music.coverUrl(coverId) : null}
       alt={alt}
-      title={alt}
-      loading="lazy"
-      onError={() => setFailed(true)}
+      size={size}
       onClick={onClick}
     />
   );
@@ -211,82 +194,6 @@ function RecordsPanel({ records }: { records: MusicRecords }) {
   );
 }
 
-/** The collection list. Editing it re-groups the whole history retroactively,
-    so it doubles as the correction mechanism for a misidentified spin. */
-function ShelfPanel({ onSaved }: { onSaved: () => void }) {
-  const toast = useToast();
-  const [shelf, setShelf] = useState<ShelfPayload | null>(null);
-  const [draft, setDraft] = useState<string | null>(null);
-  const [saving, setSaving] = useState(false);
-
-  useEffect(() => {
-    api.music
-      .shelf()
-      .then(setShelf)
-      .catch(() => setShelf(null));
-  }, []);
-
-  if (!shelf) return null;
-  const editing = draft !== null;
-
-  const save = async () => {
-    if (draft === null) return;
-    setSaving(true);
-    try {
-      const saved = await api.music.saveShelf(draft);
-      setShelf(saved);
-      setDraft(null);
-      toast.push(`Shelf saved - ${saved.records.length} records`, "success");
-      onSaved();
-    } catch (e) {
-      toast.push(e instanceof Error ? e.message : String(e), "error");
-    } finally {
-      setSaving(false);
-    }
-  };
-
-  return (
-    <Card
-      title={`Shelf (${shelf.records.length} records)`}
-      trailing={
-        editing ? (
-          <div className="row">
-            <Button onClick={() => setDraft(null)}>Cancel</Button>
-            <Button variant="primary" onClick={save} busy={saving}>
-              Save
-            </Button>
-          </div>
-        ) : (
-          <Button onClick={() => setDraft(shelf.text)}>Edit</Button>
-        )
-      }
-    >
-      {editing ? (
-        <>
-          <textarea
-            className="shelf-editor"
-            value={draft}
-            spellCheck={false}
-            onChange={(e) => setDraft(e.target.value)}
-          />
-          <div className="muted small">
-            One record per line: <code>Artist - Album | alias</code>. Saving
-            re-groups the whole history - nothing is baked into the stored plays.
-          </div>
-        </>
-      ) : (
-        <div className="shelf-list">
-          {shelf.records.map((r) => (
-            <div className="shelf-item" key={r.key}>
-              <span className="shelf-album">{r.album}</span>
-              {r.artist && <span className="shelf-artist">{r.artist}</span>}
-            </div>
-          ))}
-        </div>
-      )}
-    </Card>
-  );
-}
 
 function StatsPanel({ stats }: { stats: MusicStats }) {
   const artistSlices: Slice[] = stats.top_artists.slice(0, 6).map((a, i) => ({
@@ -624,7 +531,7 @@ export function Music() {
         </>
       )}
 
-      <ShelfPanel onSaved={load} />
+      <Shelf onChanged={load} />
 
       {now && (
         <div className="meta">

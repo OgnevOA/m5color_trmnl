@@ -31,6 +31,7 @@ from .api.routes import router as api_router
 from .api.ui import router as ui_router
 from .config import Settings, load_device_settings
 from .db import Database
+from .music.enrich import ShelfEnricher
 from .music.recorder import TurntableRecorder
 from .music.shelf import ShelfFile
 from .music.store import MUSIC_SCHEMA, MusicHistory
@@ -41,6 +42,9 @@ from .telegram.handlers import build_dispatcher, setup_bot_commands
 from .telegram.notify import Notifier
 
 logger = logging.getLogger(__name__)
+
+#: The example collection shipped with the code, used only to seed a new shelf.
+_BUNDLED_SHELF = Path(__file__).parent / "music" / "shelf.default.txt"
 
 
 @dataclass
@@ -69,6 +73,7 @@ class AppContext:
     music: Optional[MusicHistory] = None
     music_db: Optional[Database] = None
     music_recorder: Optional[TurntableRecorder] = None
+    shelf: Optional[ShelfEnricher] = None
 
 
 async def _start_stack(
@@ -149,15 +154,24 @@ def _open_shelf(settings: Settings) -> ShelfFile:
     """The collection list, seeded from the bundled example on first run.
 
     It lives in the data directory so it survives image rebuilds and can be
-    edited from the web UI, over SSH, or restored from a backup alike.
+    edited from the web UI, over SSH, or restored from a backup alike. A shelf
+    written by an earlier version is carried over as-is: the line format still
+    parses, and the catalogue fills the rest in afterwards.
     """
     path = settings.music_shelf_file
     if not path.exists():
-        example = Path(__file__).parent / "music" / "shelf.default.txt"
+        legacy = settings.music_shelf_legacy_file
+        source = legacy if legacy.exists() else _BUNDLED_SHELF
         with contextlib.suppress(OSError):
             path.parent.mkdir(parents=True, exist_ok=True)
-            path.write_text(example.read_text(encoding="utf-8"), encoding="utf-8")
-            logger.info("Seeded shelf at %s", path)
+            shelf = ShelfFile(path)
+            shelf.save(source.read_text(encoding="utf-8"))
+            logger.info(
+                "Shelf created at %s from %s",
+                path,
+                "the previous shelf.txt" if source is legacy else "the bundled list",
+            )
+            return shelf
     return ShelfFile(path)
 
 
@@ -178,21 +192,25 @@ async def _start_music_history(
 
     db = Database(settings.music_db_path, schema=MUSIC_SCHEMA, migrate=False)
     await db.connect()
+    shelf = _open_shelf(settings)
     history = MusicHistory(
         db,
         settings.music_covers_dir,
         gap_minutes=settings.music_play_gap_minutes,
         misfire_tracks=settings.music_misfire_tracks,
         session_gap_minutes=settings.music_session_gap_minutes,
-        shelf=_open_shelf(settings),
+        shelf=shelf,
         timezone_name=settings.timezone,
     )
     recorder = TurntableRecorder(history, settings, http)
     recorder.start()
+    enricher = ShelfEnricher(shelf, history, http)
+    enricher.start()
 
     ctx.music_db = db
     ctx.music = history
     ctx.music_recorder = recorder
+    ctx.shelf = enricher
 
 
 async def startup(
@@ -228,8 +246,11 @@ async def startup(
         )
         ctx.stacks[ds.device_id] = rt
 
-    with contextlib.suppress(Exception):
+    try:
         await _start_music_history(device_settings[0], http, ctx)
+    except Exception:
+        # The panels are the point; listening history must never stop them.
+        logger.exception("Listening history failed to start")
 
     logger.info(
         "Started %d device stack(s): %s",
@@ -247,6 +268,9 @@ async def shutdown(ctx: AppContext) -> None:
     if ctx.music_recorder is not None:
         with contextlib.suppress(Exception):
             await ctx.music_recorder.stop()
+    if ctx.shelf is not None:
+        with contextlib.suppress(Exception):
+            await ctx.shelf.stop()
     if ctx.music_db is not None:
         with contextlib.suppress(Exception):
             await ctx.music_db.close()

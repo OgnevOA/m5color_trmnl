@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import logging
 import uuid
+from typing import Optional
 
 from fastapi import APIRouter, File, HTTPException, Query, Request, UploadFile
 from fastapi.responses import JSONResponse, Response
@@ -19,6 +20,8 @@ from pydantic import BaseModel
 
 from ..modes.artist import ArtistMode
 from ..modes.registry import available_modes
+from ..music import catalogue
+from ..music.enrich import ShelfEnricher
 from ..music.store import MusicHistory
 from ..services import PHOTO_COLLAGE_MAX, Services
 
@@ -76,6 +79,24 @@ class QrBody(BaseModel):
 
 class ImageIdBody(BaseModel):
     image_id: str
+
+
+class ShelfAddBody(BaseModel):
+    album: str
+    artist: Optional[str] = None
+    aliases: Optional[list[str]] = None
+    #: Set when the user picked a specific release out of the search results,
+    #: which skips the catalogue search entirely.
+    release_group_id: Optional[str] = None
+
+
+class ShelfEditBody(BaseModel):
+    album: Optional[str] = None
+    artist: Optional[str] = None
+    aliases: Optional[list[str]] = None
+    release_group_id: Optional[str] = None
+    #: Re-read the record from the catalogue, keeping its name.
+    refresh: bool = False
 
 
 # --------------------------------------------------------------------------- #
@@ -206,39 +227,144 @@ async def music_stats(
     return JSONResponse(await music.stats(days=days))
 
 
-def _shelf_payload(music: MusicHistory) -> dict:
+# --------------------------------------------------------------------------- #
+# The shelf: the records you own
+# --------------------------------------------------------------------------- #
+def _shelf(request: Request) -> ShelfEnricher:
+    """The shelf writer, or 503 when no shelf is configured."""
+    shelf = getattr(request.app.state.ctx, "shelf", None)
+    if shelf is None:
+        raise HTTPException(status_code=503, detail="No shelf is configured")
+    return shelf
+
+
+async def _shelf_payload(music: MusicHistory) -> dict:
+    """The collection, each record with how much it has been played."""
     shelf_file = music.shelf
     if shelf_file is None:
         return {"text": "", "records": [], "path": None}
-    shelf = shelf_file.load()
+
+    played = await music.shelf_play_counts()
+    records = [
+        {**record.to_dict(), "plays": played.get(record.key)}
+        for record in shelf_file.load()
+    ]
+    records.sort(key=lambda r: ((r["artist"] or r["album"]).lower(), r["album"].lower()))
     return {
         "text": shelf_file.text(),
-        "records": [record.to_dict() for record in shelf],
+        "records": records,
         "path": str(shelf_file.path),
     }
 
 
 @router.get("/music/shelf")
 async def music_shelf(request: Request) -> JSONResponse:
-    """The records you own, as editable text plus the parsed result."""
-    return JSONResponse(_shelf_payload(_music(request)))
+    """The records you own, with play counts, plus the editable text form."""
+    return JSONResponse(await _shelf_payload(_music(request)))
 
 
 @router.put("/music/shelf")
-async def music_shelf_save(request: Request) -> JSONResponse:
-    """Replace the shelf. History re-groups on the next read, retroactively."""
+async def music_shelf_save(request: Request, body: TextBody) -> JSONResponse:
+    """Replace the whole shelf from the line format (the bulk-paste path).
+
+    History re-groups on the next read, retroactively.
+    """
     music = _music(request)
-    if music.shelf is None:
-        raise HTTPException(status_code=503, detail="No shelf file is configured")
-    body = await request.json()
-    text = body.get("text")
-    if not isinstance(text, str):
-        raise HTTPException(status_code=400, detail="Expected a 'text' string")
     try:
-        music.shelf.save(text)
+        await _shelf(request).save_text(body.text)
     except OSError as exc:
         raise HTTPException(status_code=500, detail=f"Could not write: {exc}") from exc
-    return JSONResponse(_shelf_payload(music))
+    return JSONResponse(await _shelf_payload(music))
+
+
+@router.post("/music/shelf/records")
+async def music_shelf_add(request: Request, body: ShelfAddBody) -> JSONResponse:
+    """Add a record, pulling its sleeve and track list before it lands.
+
+    Slow by web standards -- it is two rate-limited catalogue calls plus an
+    image -- which is why the UI shows it working.
+    """
+    music = _music(request)
+    album = body.album.strip()
+    if not album:
+        raise HTTPException(status_code=400, detail="An album title is required")
+    try:
+        record = await _shelf(request).add(
+            album,
+            (body.artist or "").strip() or None,
+            aliases=tuple(a for a in (body.aliases or []) if a.strip()),
+            release_group_id=body.release_group_id,
+        )
+    except ValueError as exc:
+        raise HTTPException(status_code=409, detail=str(exc)) from exc
+    return JSONResponse(
+        {"record": record.to_dict(), "shelf": await _shelf_payload(music)}
+    )
+
+
+@router.patch("/music/shelf/records/{key}")
+async def music_shelf_update(
+    request: Request, key: str, body: ShelfEditBody
+) -> JSONResponse:
+    """Edit a record's names or aliases, or re-read it from the catalogue."""
+    music = _music(request)
+    try:
+        record = await _shelf(request).update(
+            key,
+            album=body.album,
+            artist=body.artist,
+            aliases=None if body.aliases is None else tuple(body.aliases),
+            release_group_id=body.release_group_id,
+            refresh=bool(body.refresh),
+        )
+    except KeyError as exc:
+        raise HTTPException(status_code=404, detail="No such record") from exc
+    return JSONResponse(
+        {"record": record.to_dict(), "shelf": await _shelf_payload(music)}
+    )
+
+
+@router.delete("/music/shelf/records/{key}")
+async def music_shelf_remove(request: Request, key: str) -> JSONResponse:
+    """Take a record off the shelf. Its plays stay, regrouped without it."""
+    music = _music(request)
+    try:
+        await _shelf(request).remove(key)
+    except KeyError as exc:
+        raise HTTPException(status_code=404, detail="No such record") from exc
+    return JSONResponse({"shelf": await _shelf_payload(music)})
+
+
+@router.get("/music/catalogue/search")
+async def music_catalogue_search(
+    request: Request,
+    q: str = Query(default="", max_length=200),
+    artist: str = Query(default="", max_length=200),
+) -> JSONResponse:
+    """Search MusicBrainz for a record to add."""
+    if not q.strip():
+        return JSONResponse({"results": []})
+    http = request.app.state.ctx.http
+    found = await catalogue.search(http, q.strip(), artist.strip() or None)
+    return JSONResponse({"results": [candidate.to_dict() for candidate in found]})
+
+
+@router.get("/music/catalogue/cover/{release_group_id}.jpg")
+async def music_catalogue_cover(request: Request, release_group_id: str) -> Response:
+    """Thumbnail for a search result, straight from the Cover Art Archive.
+
+    Cached hard: a release group's sleeve is as fixed as anything on the web,
+    and this is only ever requested a dozen at a time while somebody types.
+    """
+    http = request.app.state.ctx.http
+    data = await catalogue.cover(http, release_group_id, catalogue.THUMB_PX)
+    if not data:
+        raise HTTPException(status_code=404, detail="No sleeve for that release")
+    return Response(
+        content=data,
+        media_type="image/jpeg",
+        headers={"Cache-Control": "public, max-age=604800"},
+    )
 
 
 @router.get("/music/records")
