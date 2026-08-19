@@ -22,7 +22,6 @@ from .. import queue_service
 from ..config import Settings
 from ..db import Database
 from ..models import QueueItem, QueueItemKind
-from ..modes.artist import ArtistMode
 from ..modes.now_playing import NowPlayingMode
 from ..modes.registry import PHOTO_COLLAGE_MODE, get_mode
 from ..modes.turntable import TurntableMode
@@ -215,7 +214,7 @@ class PreRenderWorker:
         return image_ops.dither_to_device_png(data, fit_mode="cover")
 
     def _caption_for(self, item: QueueItem) -> tuple[Optional[str], Optional[str]]:
-        """Caption ``(title, artist)`` for the overlay, only for artist modes.
+        """Caption ``(title, credit)`` for the overlay, for modes that have one.
 
         Other image sources (user photos, generic image mode) get no caption --
         the overlay still shows the date, calendar and weather.
@@ -223,8 +222,8 @@ class PreRenderWorker:
         if not item.mode_name:
             return None, None
         mode = get_mode(item.mode_name)
-        if isinstance(mode, ArtistMode):
-            return item.title, mode.artist_label
+        if mode.credit_label:
+            return item.title, mode.credit_label
         if item.mode_name == "favorites":
             # A favorited picture keeps its original title for the caption.
             return item.title, None
@@ -258,12 +257,12 @@ class PreRenderWorker:
     def _is_picture_html(self, item: QueueItem) -> bool:
         """Whether an html item is picture-like (dither it, not the flat path).
 
-        Four sources produce such html: an artist mode's ``generate_collage``
-        (mode_name is that artist mode), a user photo album (mode_name is the
+        Four sources produce such html: a collage mode's ``generate_collage``
+        (mode_name is that mode), a user photo album (mode_name is the
         ``PHOTO_COLLAGE_MODE`` marker), the turntable card, which is mostly
         album cover art, and the now playing poster, three quarters of which is
-        a film still. Artist modes' ``generate`` only ever return image/text, so
-        html from an artist mode is always a collage.
+        a film still. Collage modes' ``generate`` only ever returns image/text,
+        so html from one of them is always a mosaic.
         """
         if item.kind != QueueItemKind.html or not item.mode_name:
             return False
@@ -273,7 +272,7 @@ class PreRenderWorker:
             NowPlayingMode.name,
         ):
             return True
-        return isinstance(get_mode(item.mode_name), ArtistMode)
+        return get_mode(item.mode_name).supports_collage
 
     async def _render_html_item(
         self, item: QueueItem

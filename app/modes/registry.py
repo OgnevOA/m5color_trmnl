@@ -10,6 +10,14 @@ from .artist import CaravaggioMode, KlimtMode, MonetMode, VanGoghMode
 from .base import Mode
 from .favorites import FavoritesMode
 from .image import ImageMode
+from .nasa import (
+    ApodMode,
+    NasaApolloMode,
+    NasaEarthMode,
+    NasaHubbleMode,
+    NasaLaunchMode,
+    NasaWebbMode,
+)
 from .now_playing import NowPlayingMode
 from .placeholder_unknown import PlaceholderUnknownMode
 from .plain_text import PlainTextMode
@@ -36,6 +44,12 @@ _MODE_CLASSES: dict[str, type[Mode]] = {
     MonetMode.name: MonetMode,
     CaravaggioMode.name: CaravaggioMode,
     KlimtMode.name: KlimtMode,
+    NasaHubbleMode.name: NasaHubbleMode,
+    NasaWebbMode.name: NasaWebbMode,
+    NasaApolloMode.name: NasaApolloMode,
+    NasaEarthMode.name: NasaEarthMode,
+    NasaLaunchMode.name: NasaLaunchMode,
+    ApodMode.name: ApodMode,
     FavoritesMode.name: FavoritesMode,
 }
 

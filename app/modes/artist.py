@@ -24,20 +24,16 @@ browser UA (which it accepts).
 from __future__ import annotations
 
 import asyncio
-import base64
-import io
 import logging
 import random
 import re
 import time
 import urllib.parse
-from collections import OrderedDict
 from typing import Optional
-
-from PIL import Image
 
 from ..llm import clean_painting_title
 from ..render.templates import render_collage_html
+from . import collage
 from .base import ContentItem, ContentKind, Mode, ModeContext
 
 logger = logging.getLogger(__name__)
@@ -83,40 +79,6 @@ def _parse_year(value: str) -> Optional[int]:
     return int(match.group(1)) if match else None
 
 
-#: Max long-side (px) for a collage tile image before base64-embedding. Kept
-#: small so the composed HTML (several images inline) stays a sane size; tiles
-#: are shown at a fraction of the panel anyway.
-_COLLAGE_TILE_PX = 700
-
-#: How many tile images to download at once. Small on purpose:
-#: ``upload.wikimedia.org`` rate-limits bursts, so hammering it with one request
-#: per tile in parallel makes most 429/timeout -- the reason a "9-work" collage
-#: could come back with only a few tiles.
-_COLLAGE_CONCURRENCY = 4
-
-#: Module-level LRU cache of already-downloaded collage tiles, keyed by the
-#: (stable) thumbnail URL -> ``(data_uri, width, height)``. Reuses the same
-#: process-lifetime caching approach as ``_files_cache`` so successive collages
-#: reuse works instead of re-fetching them from ``upload.wikimedia.org`` (which
-#: rate-limits). Bounded so memory stays sane; content is immutable so no TTL.
-_TILE_CACHE_MAX = 250
-_tile_cache: "OrderedDict[str, tuple[str, int, int]]" = OrderedDict()
-
-
-def _tile_data_uri(data: bytes, max_px: int = _COLLAGE_TILE_PX) -> tuple[str, int, int]:
-    """Downscale image bytes and return ``(jpeg_data_uri, width, height)``.
-
-    JPEG (not PNG) keeps the embedded data URI small for continuous-tone
-    paintings; the dimensions let the mosaic place the work by orientation.
-    """
-    img = Image.open(io.BytesIO(data)).convert("RGB")
-    img.thumbnail((max_px, max_px), Image.LANCZOS)
-    buf = io.BytesIO()
-    img.save(buf, format="JPEG", quality=82, optimize=True)
-    encoded = base64.b64encode(buf.getvalue()).decode("ascii")
-    return f"data:image/jpeg;base64,{encoded}", img.width, img.height
-
-
 class ArtistMode(Mode):
     """Base mode: a random painting by ``artist_qid``, portrait-first.
 
@@ -128,25 +90,30 @@ class ArtistMode(Mode):
     #: Continuous-tone artwork: the server dithers it to the exact panel palette,
     #: so the device just packs it nearest-color (no second on-panel dither).
     epd_mode = "fastest"
+    supports_collage = True
 
     #: Overridden per concrete artist mode.
     artist_qid: str = "Q5582"
     artist_label: str = "Artwork"
 
-    #: Collage modifier: supported works-per-collage presets (each maps to a
-    #: dedicated mosaic layout) and the default.
-    COLLAGE_COUNTS: tuple[int, ...] = (4, 6, 9)
-    COLLAGE_COUNT_DEFAULT: int = 6
+    def __init_subclass__(cls, **kwargs) -> None:
+        """Credit the painter in overlay captions, without restating the name.
 
-    @classmethod
-    def snap_collage_count(cls, count: int) -> int:
-        """Clamp ``count`` to [3, 9] and snap it to the nearest supported preset."""
-        try:
-            value = int(count)
-        except (TypeError, ValueError):
-            return cls.COLLAGE_COUNT_DEFAULT
-        value = max(3, min(9, value))
-        return min(cls.COLLAGE_COUNTS, key=lambda c: (abs(c - value), c))
+        ``artist_label`` predates the generic ``credit_label`` and is what the
+        concrete modes set, so the two are kept in step here rather than asking
+        every artist to write their name twice.
+        """
+        super().__init_subclass__(**kwargs)
+        cls.credit_label = cls.artist_label
+
+    #: Collage modifier presets. Defined in :mod:`app.modes.collage` now that
+    #: several kinds of mode compose mosaics, and re-exported here because the
+    #: settings column, the UI API and the Telegram menu all reach for them
+    #: through this class.
+    COLLAGE_COUNTS: tuple[int, ...] = collage.COUNTS
+    COLLAGE_COUNT_DEFAULT: int = collage.COUNT_DEFAULT
+
+    snap_collage_count = staticmethod(collage.snap_count)
 
     async def generate(self, ctx: ModeContext) -> Optional[ContentItem]:
         try:
@@ -201,7 +168,9 @@ class ArtistMode(Mode):
                 raise ValueError("not enough resolvable images for a collage")
 
             random.shuffle(info)
-            tiles = await self._collect_tiles(ctx, info, n)
+            tiles = await collage.collect_tiles(
+                info, n, lambda candidate: self._fetch_tile(ctx, candidate)
+            )
             if len(tiles) < 3:
                 raise ValueError("could not download enough works for a collage")
             if len(tiles) < n:
@@ -221,58 +190,20 @@ class ArtistMode(Mode):
                 text="Could not fetch artwork right now.",
             )
 
-    async def _collect_tiles(
-        self, ctx: ModeContext, candidates: list[dict], need: int
-    ) -> list[dict]:
-        """Download works into collage tiles, tolerating failures.
-
-        ``upload.wikimedia.org`` rate-limits bursts, so downloads run in small
-        bounded-concurrency waves (not all at once) and we keep pulling from the
-        candidate pool until ``need`` tiles succeed or the pool is exhausted.
-        """
-        tiles: list[dict] = []
-        idx = 0
-        while len(tiles) < need and idx < len(candidates):
-            batch = candidates[idx : idx + _COLLAGE_CONCURRENCY]
-            idx += _COLLAGE_CONCURRENCY
-            results = await asyncio.gather(
-                *(self._fetch_tile(ctx, c) for c in batch),
-                return_exceptions=True,
-            )
-            for res in results:
-                if isinstance(res, dict):
-                    tiles.append(res)
-                else:
-                    logger.debug("collage tile fetch failed: %s", res)
-        return tiles[:need]
-
     async def _fetch_tile(self, ctx: ModeContext, chosen: dict) -> dict:
-        """Build a collage tile, reusing a cached download when we have one.
+        """Build one collage tile from a resolved work."""
 
-        Cache hits (by thumbnail URL) skip the network entirely; misses download
-        once, downscale, and store the result for later collages.
-        """
-        url = chosen["thumburl"]
-        cached = _tile_cache.get(url)
-        if cached is not None:
-            _tile_cache.move_to_end(url)  # mark most-recently-used
-        else:
-            img_resp = await ctx.http.get(
-                url, headers={"User-Agent": _IMG_UA}, timeout=30
-            )
-            img_resp.raise_for_status()
-            cached = _tile_data_uri(img_resp.content)
-            _tile_cache[url] = cached
-            while len(_tile_cache) > _TILE_CACHE_MAX:
-                _tile_cache.popitem(last=False)  # evict least-recently-used
-        uri, width, height = cached
-        return {
-            "uri": uri,
-            "title": chosen.get("name"),
-            "year": chosen.get("year"),
-            "width": width,
-            "height": height,
-        }
+        async def download(url: str) -> bytes:
+            resp = await ctx.http.get(url, headers={"User-Agent": _IMG_UA}, timeout=30)
+            resp.raise_for_status()
+            return resp.content
+
+        return await collage.fetch_tile(
+            chosen["thumburl"],
+            download,
+            title=chosen.get("name"),
+            year=chosen.get("year"),
+        )
 
     async def _artist_image_files(
         self, ctx: ModeContext, qid: str

@@ -91,6 +91,14 @@ MODE_LABELS = {
     "monet": "Monet",
     "caravaggio": "Caravaggio",
     "klimt": "Klimt",
+    "nasa_hubble": "Hubble",
+    "nasa_webb": "Webb",
+    "nasa_apollo": "Apollo",
+    "nasa_earth": "Earth",
+    "nasa_launch": "Launches",
+    "apod": "APOD",
+    "turntable": "Turntable",
+    "favorites": "Favorites",
 }
 
 INTERVAL_CHOICES = [15, 30, 60, 120, 240]

@@ -1214,9 +1214,9 @@ class Services:
                 )
             # No favorites yet -> fall through to the mode's text fallback.
             content = await mode.generate(ctx)
-        # The collage modifier turns any artist mode into a mosaic of several
+        # The collage modifier turns a picture mode into a mosaic of several
         # works; other modes ignore it.
-        elif cfg.collage_enabled and isinstance(mode, ArtistMode):
+        elif cfg.collage_enabled and mode.supports_collage:
             content = await mode.generate_collage(ctx, cfg.collage_count)
         else:
             content = await mode.generate(ctx)

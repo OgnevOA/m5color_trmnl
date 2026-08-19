@@ -63,6 +63,14 @@ class Mode(abc.ABC):
     #:   * "quality" -> ordered dithering for continuous-tone images (photos,
     #:     album art) so gradients don't band.
     epd_mode: str = "fastest"
+    #: Whether the collage modifier can turn this mode into a mosaic of several
+    #: pictures. Such a mode must implement ``generate_collage``. Also tells the
+    #: pre-render worker that html from this mode is continuous-tone artwork to
+    #: be dithered, rather than a flat card.
+    supports_collage: bool = False
+    #: Who to credit in the info overlay caption ("Van Gogh", "NASA"), or None
+    #: for modes whose pictures carry no attribution.
+    credit_label: Optional[str] = None
 
     @abc.abstractmethod
     async def generate(self, ctx: ModeContext) -> Optional[ContentItem]:

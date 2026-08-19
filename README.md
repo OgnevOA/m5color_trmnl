@@ -314,10 +314,46 @@ Built-in modes: `plain_text`, `image`, `qr_code`, `weather`, `now_playing`
 `turntable` (what's spinning on the record player, see below),
 `random_friends_quote`, `random_office_quote`, `random_scrubs_quote`,
 `random_xkcd`, `favorites` (replays a random picture you starred in the web
-panel), and the artist modes `van_gogh`, `monet`, `caravaggio`, `klimt` (each a
+panel), the artist modes `van_gogh`, `monet`, `caravaggio`, `klimt` (each a
 random, portrait-first public-domain painting by that artist via
-Wikidata/Commons) (plus a placeholder for unknown modes). The mode interface in
-`app/modes/base.py` makes adding new modes straightforward.
+Wikidata/Commons), and the NASA modes `nasa_hubble`, `nasa_webb`, `nasa_apollo`,
+`nasa_earth`, `nasa_launch`, `apod` (see below) (plus a placeholder for unknown
+modes). The mode interface in `app/modes/base.py` makes adding new modes
+straightforward.
+
+### NASA
+
+Six modes in the shape of the artist ones: a random photograph each refill,
+portrait preferred, captioned with its title and year.
+
+| Mode | Source | Draws from |
+| --- | --- | --- |
+| `nasa_hubble` / `nasa_webb` | images.nasa.gov | Hubble / James Webb telescope imagery |
+| `nasa_apollo` | images.nasa.gov | Apollo programme photography |
+| `nasa_earth` | images.nasa.gov | Earth seen from orbit |
+| `nasa_launch` | images.nasa.gov | Rocket launches |
+| `apod` | api.nasa.gov | Astronomy Picture of the Day, drawn at random from the whole run |
+
+The five archive modes need no API key. `apod` uses `NASA_API_KEY` (free, from
+[api.nasa.gov](https://api.nasa.gov/)); left blank it falls back to NASA's shared
+`DEMO_KEY`, which allows roughly 30 requests an hour across everyone using it, so
+some refills will come up empty.
+
+**Preferring portrait.** The panel is taller than it is wide, so a landscape
+photograph is either letterboxed or cropped to its middle third. Neither source
+reports image dimensions in its search results, so orientation is measured from
+the pixels: the archive publishes a thumbnail of every asset, which is a few
+kilobytes and settles the question cheaply, while APOD entries have to be
+downloaded to be measured, so those downloads are kept and reused rather than
+repeated. Landscape is used only when a batch turns up nothing taller.
+
+Archive modes pick a random page within the first ten of a topic's search
+results. Deeper than that, relevance ranking has drifted off the subject; ten
+pages is around a thousand photographs per topic. The chosen asset is fetched at
+its `~large` rendition rather than `~orig`, since some originals are film scans
+running to hundreds of megabytes, and every download is size-capped regardless.
+
+The collage modifier works on all six, the same as for the artist modes.
 
 ### Now Playing
 
@@ -567,23 +603,23 @@ Set `DEEPSEEK_API_KEY` to have DeepSeek tidy those into a clean human title
 and cached per title: any failure falls back to the regex-cleaned filename, so
 the caption never blocks a render.
 
-### Artist collage
+### Picture collage
 
 `/collage on` (off by default, per device) is a modifier applied to whichever
-artist mode is active: instead of a single painting, the pre-render worker
-composes several works by that same artist into one mixed-size mosaic frame,
-each tile labelled with its title and year. Unlike single-painting mode it draws
-from the artist's full catalogue (portrait *and* landscape), placing landscape
-works in the wide tiles and portraits in the tall ones; a few tiles are
-deliberately scaled up and bleed off the frame edges (cropped) so it reads like
-a curated wall rather than a tidy grid. Pick how many works with `/collage N`
-(4, 6 or 9; the value is snapped to the nearest supported layout) or the count
-buttons in the `/collage` menu.
+picture mode is active - the artist modes and the NASA modes: instead of a
+single picture, the pre-render worker composes several from that same source
+into one mixed-size mosaic frame, each tile labelled with its title and year.
+Unlike single-picture mode it draws from the full catalogue (portrait *and*
+landscape), placing landscape works in the wide tiles and portraits in the tall
+ones; a few tiles are deliberately scaled up and bleed off the frame edges
+(cropped) so it reads like a curated wall rather than a tidy grid. Pick how many
+works with `/collage N` (4, 6 or 9; the value is snapped to the nearest supported
+layout) or the count buttons in the `/collage` menu.
 
 Because a collage is rendered as an HTML frame (then dithered like a photo), it
 takes precedence over `/overlay`: while collage is on, the calendar/weather
-overlay is not drawn (the tiles carry their own labels). `/collage` only affects
-the artist modes; other modes ignore it.
+overlay is not drawn (the tiles carry their own labels). Modes that have no
+catalogue to draw several pictures from ignore `/collage` entirely.
 
 ### Photo-album collage (face-aware)
 

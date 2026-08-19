@@ -127,6 +127,11 @@ class Settings(BaseSettings):
     tmdb_api_key: str = ""
     tmdb_language: str = "en-US"
 
+    # APOD mode (the nasa_* archive modes need no key). Blank falls back to
+    # NASA's shared DEMO_KEY, which works but allows about 30 requests an hour
+    # across everyone using it, so a refill can come back empty-handed.
+    nasa_api_key: str = ""
+
     # "Turntable" mode: a shazam2mqtt bridge recognizing whatever is on the
     # record player and publishing it to Home Assistant. Reuses the HA
     # url/token; the defaults match the entities that bridge creates, so a
