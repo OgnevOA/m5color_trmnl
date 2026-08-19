@@ -23,6 +23,7 @@ from ..config import Settings
 from ..db import Database
 from ..models import QueueItem, QueueItemKind
 from ..modes.artist import ArtistMode
+from ..modes.now_playing import NowPlayingMode
 from ..modes.registry import PHOTO_COLLAGE_MODE, get_mode
 from ..modes.turntable import TurntableMode
 from . import e1004, image_ops, overlay
@@ -257,15 +258,20 @@ class PreRenderWorker:
     def _is_picture_html(self, item: QueueItem) -> bool:
         """Whether an html item is picture-like (dither it, not the flat path).
 
-        Three sources produce such html: an artist mode's ``generate_collage``
+        Four sources produce such html: an artist mode's ``generate_collage``
         (mode_name is that artist mode), a user photo album (mode_name is the
-        ``PHOTO_COLLAGE_MODE`` marker), and the turntable card, which is mostly
-        album cover art. Artist modes' ``generate`` only ever return
-        image/text, so html from an artist mode is always a collage.
+        ``PHOTO_COLLAGE_MODE`` marker), the turntable card, which is mostly
+        album cover art, and the now playing poster, three quarters of which is
+        a film still. Artist modes' ``generate`` only ever return image/text, so
+        html from an artist mode is always a collage.
         """
         if item.kind != QueueItemKind.html or not item.mode_name:
             return False
-        if item.mode_name in (PHOTO_COLLAGE_MODE, TurntableMode.name):
+        if item.mode_name in (
+            PHOTO_COLLAGE_MODE,
+            TurntableMode.name,
+            NowPlayingMode.name,
+        ):
             return True
         return isinstance(get_mode(item.mode_name), ArtistMode)
 

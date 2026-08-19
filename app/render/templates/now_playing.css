@@ -1,0 +1,317 @@
+/* "Now playing" poster card.
+
+   A swiss film poster: credits set small across the top, the title large under
+   them, and the artwork as a square filling the width. On the E1004 (1200x1600)
+   that square is exactly three quarters of the panel; on the M5 (400x600) the
+   same full-width square is two thirds, leaving the shorter panel a
+   proportionally taller header, which it needs.
+
+   Standalone (not layered on base.css, which pins itself to 400x600). Type is
+   vmin-relative so one layout serves both panels, except where a floor in px
+   matters more -- see the swatches.
+
+   Flat Spectra-6 palette: black on white, red for the accent rule. */
+
+* {
+  margin: 0;
+  padding: 0;
+  box-sizing: border-box;
+}
+
+html,
+body {
+  width: 100%;
+  height: 100%;
+  overflow: hidden;
+}
+
+body {
+  font-family: "DejaVu Sans", "Liberation Sans", Arial, sans-serif;
+  background: #ffffff;
+  color: #000000;
+  -webkit-font-smoothing: none;
+}
+
+.np-page {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  flex-direction: column;
+}
+
+/* Header ------------------------------------------------------------------ */
+.np-head {
+  flex: 1;
+  min-height: 0;
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  padding: 2.6vmin 4vmin 2.2vmin;
+}
+
+.np-top {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 2vmin;
+  flex: none;
+}
+
+.np-badge {
+  border: 0.3vmin solid #000000;
+  border-radius: 10vmin;
+  padding: 0.4vmin 1.8vmin;
+  font-size: 1.7vmin;
+  font-weight: 700;
+  text-transform: uppercase;
+  letter-spacing: 0.22vmin;
+  white-space: nowrap;
+}
+
+.np-year {
+  font-size: 2.1vmin;
+  font-weight: 700;
+  letter-spacing: 0.1vmin;
+}
+
+/* Swatches + credits ------------------------------------------------------ */
+.np-mid {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 3vmin;
+  flex: none;
+  margin-top: 1.4vmin;
+}
+
+/* The five most present colours in the artwork below.
+
+   Sized with a floor rather than freely in vmin: the whole frame is
+   error-diffused into six inks, so a chip of any other colour is a mix of
+   those rather than a solid block. Under about 24px that mix reads as speckle
+   instead of as a colour, which is why these are chunkier than the hairline
+   bars the layout is modelled on. */
+.np-swatches {
+  display: flex;
+  gap: 0.6vmin;
+  flex: none;
+}
+
+.np-swatches span {
+  display: block;
+  width: 4.6vmin;
+  height: 2.8vmin;
+  min-width: 40px;
+  min-height: 24px;
+  border: 0.16vmin solid #000000;
+}
+
+.np-credits {
+  display: flex;
+  align-items: flex-start;
+  justify-content: flex-end;
+  gap: 2.6vmin;
+  flex: 1;
+  min-width: 0;
+  text-align: right;
+}
+
+.np-credit {
+  min-width: 0;
+}
+
+.np-label {
+  font-size: 1.4vmin;
+  font-weight: 400;
+  color: #555555;
+  margin-bottom: 0.3vmin;
+  white-space: nowrap;
+}
+
+/* Four cast names stacked is the tallest thing in the header, so its line
+   height sets how much room the title has left. */
+.np-value {
+  font-size: 1.7vmin;
+  font-weight: 700;
+  line-height: 1.2;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* Title ------------------------------------------------------------------- */
+.np-titles {
+  flex: none;
+  margin-top: 1.4vmin;
+}
+
+.np-title {
+  font-size: 8.4vmin;
+  font-weight: 800;
+  line-height: 1.02;
+  letter-spacing: -0.18vmin;
+  overflow: hidden;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow-wrap: anywhere;
+}
+
+/* Titles are stepped down by length rather than shrunk to fit, since CSS cannot
+   measure text. The sizes are chosen so each band still lands within the header:
+   at 5.6vmin about 33 characters fit on a line, and past that a second line plus
+   an episode subtitle would push the square off the panel, so 34 characters drop
+   to a size where two lines still fit. */
+.np-title-long {
+  font-size: 5.6vmin;
+  letter-spacing: -0.1vmin;
+}
+
+.np-title-tiny {
+  font-size: 4.4vmin;
+  letter-spacing: -0.05vmin;
+  line-height: 1.1;
+}
+
+.np-sub {
+  font-size: 2vmin;
+  font-weight: 600;
+  color: #bf0000;
+  margin-top: 0.8vmin;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* Artwork ----------------------------------------------------------------- */
+/* Square, full width, pinned to the bottom. Stills are 16:9 and posters 2:3,
+   so both are cropped to fill rather than letterboxed. */
+.np-art {
+  width: 100%;
+  aspect-ratio: 1 / 1;
+  flex: none;
+  overflow: hidden;
+  background: #ffffff;
+  border-top: 0.5vmin solid #000000;
+}
+
+.np-art img {
+  display: block;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+}
+
+.np-art-empty {
+  width: 100%;
+  height: 100%;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  text-align: center;
+  padding: 6vmin;
+  font-size: 4vmin;
+  font-weight: 700;
+  color: #666666;
+}
+
+/* M5 (400x600) ------------------------------------------------------------ */
+/* At 400px wide the three credit columns are unreadable, so the header keeps
+   only what survives: badge, year, title and a single cast line. Sizes go to px
+   because vmin here is a third of the E1004's. */
+@media (max-width: 600px) {
+  .np-head {
+    padding: 12px 14px 10px;
+  }
+
+  .np-badge {
+    border-width: 1px;
+    padding: 2px 8px;
+    font-size: 9px;
+    letter-spacing: 1px;
+  }
+
+  .np-year {
+    font-size: 12px;
+  }
+
+  /* Stacked rather than side by side: sharing the row leaves the chips about
+     40px wide, and at that size six inks read as speckle instead of as the
+     colour. Given the full width they are wide enough to read. */
+  .np-mid {
+    flex-direction: column;
+    align-items: stretch;
+    margin-top: 8px;
+    gap: 5px;
+  }
+
+  .np-swatches {
+    gap: 4px;
+  }
+
+  .np-swatches span {
+    flex: 1;
+    min-width: 0;
+    height: 30px;
+    min-height: 30px;
+    border-width: 1px;
+  }
+
+  .np-credits {
+    text-align: left;
+    justify-content: flex-start;
+  }
+
+  .np-credit {
+    display: none;
+  }
+
+  /* One line of cast, no label: who is in it survives, the crew does not. */
+  .np-credit.np-credit-cast {
+    display: block;
+    min-width: 0;
+  }
+
+  .np-credit.np-credit-cast .np-label {
+    display: none;
+  }
+
+  .np-credit.np-credit-cast .np-value {
+    font-size: 10px;
+    font-weight: 600;
+    line-height: 1.3;
+  }
+
+  .np-credit.np-credit-cast .np-value ~ .np-value {
+    display: none;
+  }
+
+  .np-titles {
+    margin-top: 8px;
+  }
+
+  .np-title {
+    font-size: 34px;
+    letter-spacing: -0.6px;
+  }
+
+  .np-title-long {
+    font-size: 23px;
+    letter-spacing: -0.3px;
+  }
+
+  .np-title-tiny {
+    font-size: 18px;
+    letter-spacing: -0.2px;
+  }
+
+  .np-sub {
+    font-size: 11px;
+    margin-top: 4px;
+  }
+
+  .np-art {
+    border-top-width: 2px;
+  }
+}

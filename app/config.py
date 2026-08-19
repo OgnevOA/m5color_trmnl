@@ -111,9 +111,21 @@ class Settings(BaseSettings):
     home_assistant_url: str = ""
     home_assistant_token: str = ""
     home_assistant_presence_entities: str = ""
-    # "Now Playing" mode: a media_player entity whose artwork is shown as a
-    # full-screen poster (e.g. media_player.gostinaia). Reuses the HA url/token.
+    # "Now Playing" mode: a media_player entity whose current film is shown as a
+    # poster card (e.g. media_player.gostinaia). Reuses the HA url/token.
+    #   * now_playing_poll_seconds is how often the watcher asks what is on. The
+    #     panel keeps its own wake interval; this only decides how fresh the
+    #     frame waiting for that wake is, so seconds here cost nothing on screen.
     home_assistant_media_player_entity: str = ""
+    now_playing_poll_seconds: int = 20
+
+    # TMDB, for the Now Playing card. A media_player reports a title and a small
+    # thumbnail and nothing else; TMDB turns that into the year, the director,
+    # the cast and artwork big enough for the panel. Either credential works: a
+    # v3 API key or a v4 read access token. Left blank -> the card still renders
+    # from the media_player's own attributes.
+    tmdb_api_key: str = ""
+    tmdb_language: str = "en-US"
 
     # "Turntable" mode: a shazam2mqtt bridge recognizing whatever is on the
     # record player and publishing it to Home Assistant. Reuses the HA

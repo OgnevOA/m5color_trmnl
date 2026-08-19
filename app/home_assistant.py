@@ -1,4 +1,4 @@
-"""Home Assistant lookups: presence gate, media_player poster, turntable track.
+"""Home Assistant lookups: presence gate, media_player, turntable track.
 
 Used by the status decision path to decide whether anyone is home, and by the
 ``now_playing`` / ``turntable`` modes to learn what is currently playing.
@@ -207,14 +207,75 @@ def _poster_signature(attrs: dict) -> str:
     return urlparse(str(attrs.get("entity_picture", ""))).path
 
 
-async def media_player_poster(
-    http: httpx.AsyncClient, settings: Settings
-) -> Optional[tuple[bytes, str]]:
-    """Fetch the artwork of the configured media_player.
+#: ``media_content_type`` values, grouped by which catalogue could identify
+#: them. Integrations differ on singular/plural and on how much they bother
+#: setting, so this is a hint rather than the decision -- see :meth:`kind`.
+_MOVIE_TYPES = {"movie", "video"}
+_TV_TYPES = {"tvshow", "tvshows", "episode", "season", "series"}
+_MUSIC_TYPES = {"music", "track", "album", "artist", "playlist"}
 
-    Returns ``(image_bytes, signature)`` when something is playing and has
-    artwork, otherwise ``None``. Fails open (returns ``None``) on any missing
-    config, unreachable HA, idle player, or HTTP error.
+
+@dataclass
+class NowPlaying:
+    """Whatever a media_player says is on, as it reports it.
+
+    Deliberately raw: this is Home Assistant's account of things, which for a
+    film is a title and a small thumbnail. Turning that into a director and a
+    cast is :mod:`app.tmdb`'s job.
+    """
+
+    title: str
+    signature: str
+    content_type: Optional[str] = None
+    series: Optional[str] = None
+    season: Optional[str] = None
+    episode: Optional[str] = None
+    artist: Optional[str] = None
+    album: Optional[str] = None
+    year: Optional[str] = None
+    app: Optional[str] = None
+    #: ``entity_picture``: relative to Home Assistant, or an absolute URL.
+    picture: Optional[str] = None
+
+    @property
+    def kind(self) -> str:
+        """``"movie"``, ``"tv"``, ``"music"`` or ``"other"``.
+
+        The reported content type is trusted when it says anything useful.
+        Otherwise the fields present give it away: a series title means
+        television, an artist or album means music.
+        """
+        declared = (self.content_type or "").strip().lower()
+        if declared in _TV_TYPES or self.series:
+            return "tv"
+        if declared in _MUSIC_TYPES or self.artist or self.album:
+            return "music"
+        if declared in _MOVIE_TYPES:
+            return "movie"
+        return "other"
+
+    @property
+    def lookup(self) -> Optional[str]:
+        """Which TMDB catalogue could identify this, or ``None`` to not ask.
+
+        Untyped content is worth a film lookup: plenty of players report only a
+        title, and TMDB either recognizes it or does not -- the search gate
+        rejects what does not match, so a guess costs one request.
+        """
+        kind = self.kind
+        if kind in ("movie", "tv"):
+            return kind
+        return "movie" if kind == "other" else None
+
+
+async def media_player_now_playing(
+    http: httpx.AsyncClient, settings: Settings
+) -> Optional[NowPlaying]:
+    """What the configured media_player is showing, or ``None``.
+
+    ``None`` -- meaning "hold the current frame" -- covers every way this can
+    come up empty: unconfigured, unreachable, idle, or playing something with no
+    title at all.
     """
     if not settings.now_playing_configured:
         return None
@@ -223,29 +284,45 @@ async def media_player_poster(
     headers = {"Authorization": f"Bearer {settings.home_assistant_token}"}
     entity_id = settings.home_assistant_media_player_entity
 
-    try:
-        resp = await http.get(
-            f"{base}/api/states/{entity_id}",
-            headers=headers,
-            timeout=_TIMEOUT_SECONDS,
-        )
-        resp.raise_for_status()
-        payload = resp.json()
-    except Exception as exc:
-        logger.warning("now playing: state fetch failed for %s: %s", entity_id, exc)
+    payload = await _fetch_state(http, base, headers, entity_id)
+    if payload is None:
         return None
 
-    state = str(payload.get("state", "")).lower()
+    if str(payload.get("state", "")).lower() not in _ACTIVE_STATES:
+        return None
+
     attrs = payload.get("attributes", {}) or {}
-    picture = attrs.get("entity_picture")
-    if state not in _ACTIVE_STATES or not picture:
+    series = _clean(attrs.get("media_series_title"))
+    title = _clean(attrs.get("media_title")) or series
+    if not title:
         return None
 
-    data = await download_art(http, str(picture), base=base, headers=headers)
-    if data is None:
-        return None
+    return NowPlaying(
+        title=title,
+        signature=_poster_signature(attrs),
+        content_type=_clean(attrs.get("media_content_type")),
+        series=series,
+        season=_clean(attrs.get("media_season")),
+        episode=_clean(attrs.get("media_episode")),
+        artist=_clean(attrs.get("media_artist")),
+        album=_clean(attrs.get("media_album_name")),
+        year=_year_from(_clean(attrs.get("media_year"))),
+        app=_clean(attrs.get("app_name")),
+        picture=_clean(attrs.get("entity_picture")),
+    )
 
-    return data, _poster_signature(attrs)
+
+async def media_player_signature(
+    http: httpx.AsyncClient, settings: Settings
+) -> Optional[str]:
+    """Just the identity of what is playing, for the watcher's change check.
+
+    Same read as :func:`media_player_now_playing`, named for what the caller
+    wants: one definition of "a new item" shared by the watcher and the mode, so
+    they can never disagree about whether the frame needs rebuilding.
+    """
+    playing = await media_player_now_playing(http, settings)
+    return playing.signature if playing else None
 
 
 async def download_art(

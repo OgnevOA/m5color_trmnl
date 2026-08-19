@@ -1,0 +1,58 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <style>
+      {{ now_playing_css | safe }}
+    </style>
+  </head>
+  <body>
+    <div class="np-page">
+      <div class="np-head">
+        <div class="np-top">
+          <span class="np-badge">{{ badge }}</span>
+          {% if year %}<span class="np-year">/{{ year }}</span>{% endif %}
+        </div>
+
+        <div class="np-mid">
+          {% if swatches %}
+          <div class="np-swatches">
+            {% for colour in swatches %}
+            <span style="background: {{ colour }}"></span>
+            {% endfor %}
+          </div>
+          {% endif %}
+
+          <div class="np-credits">
+            {% for credit in credits %}
+            <div class="np-credit {{ credit.css or '' }}">
+              <div class="np-label">{{ credit.label }}</div>
+              {% for line in credit.lines %}
+              <div class="np-value">{{ line }}</div>
+              {% endfor %}
+            </div>
+            {% endfor %}
+          </div>
+        </div>
+
+        <div class="np-titles">
+          {% set length = title | length %}
+          <div
+            class="np-title {% if length > 33 %}np-title-tiny{% elif length > 22 %}np-title-long{% endif %}"
+          >
+            {{ title }}
+          </div>
+          {% if subtitle %}<div class="np-sub">{{ subtitle }}</div>{% endif %}
+        </div>
+      </div>
+
+      <div class="np-art">
+        {% if image_uri %}
+        <img src="{{ image_uri }}" alt="{{ title }}" />
+        {% else %}
+        <div class="np-art-empty"><span>{{ title }}</span></div>
+        {% endif %}
+      </div>
+    </div>
+  </body>
+</html>

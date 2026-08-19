@@ -29,6 +29,7 @@ from .models import (
 from .modes.artist import ArtistMode
 from .modes.base import ContentKind, ModeContext
 from .modes.favorites import FavoritesMode
+from .modes.now_playing import NowPlayingMode, rendered_signature
 from .modes.registry import DEFAULT_MODE, PHOTO_COLLAGE_MODE, get_mode, is_known_mode
 from .render.worker import PreRenderWorker
 from .scheduler import compute_next_wake, get_now, is_night
@@ -455,6 +456,44 @@ class Services:
                     await self.check_offline()
                 except Exception:
                     logger.exception("offline check failed")
+        except asyncio.CancelledError:
+            raise
+
+    async def run_now_playing_watch(
+        self, interval_seconds: Optional[float] = None
+    ) -> None:
+        """Background loop: rebuild the queued frame when the player changes item.
+
+        Nothing here touches the device or its wake schedule -- the panel sleeps
+        for minutes at a time and waking it on every channel change would cost
+        more battery than it is worth. What this does is keep the *next* frame
+        current, so that whenever the panel does wake it draws what is on now
+        rather than what was on when the frame happened to be built.
+
+        Runs only while the device is actually in now-playing mode; in any other
+        mode it costs one cheap settings read per interval.
+        """
+        interval = interval_seconds or self.settings.now_playing_poll_seconds
+        entity = self.settings.home_assistant_media_player_entity
+        try:
+            while True:
+                await asyncio.sleep(interval)
+                try:
+                    cfg = await self.get_device_settings()
+                    if cfg.mode != NowPlayingMode.name:
+                        continue
+                    signature = await home_assistant.media_player_signature(
+                        self.http, self.settings
+                    )
+                    # Nothing playing: leave whatever is queued alone rather
+                    # than blanking the panel between episodes.
+                    if signature is None or signature == rendered_signature(entity):
+                        continue
+                    logger.info("now playing: %s changed, rebuilding frame", entity)
+                    await self.skip_next()
+                    self._notify_worker()
+                except Exception:
+                    logger.exception("now playing watch failed")
         except asyncio.CancelledError:
             raise
 

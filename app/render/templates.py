@@ -74,6 +74,11 @@ def _turntable_css() -> str:
     return (_TEMPLATES_DIR / "turntable.css").read_text(encoding="utf-8")
 
 
+@lru_cache
+def _now_playing_css() -> str:
+    return (_TEMPLATES_DIR / "now_playing.css").read_text(encoding="utf-8")
+
+
 # Mosaic layouts keyed by tile count, each a LIST of interchangeable variants so
 # the arrangement changes between renders (not the same pattern every time). A
 # cell is ``(col, cspan, row, rspan)`` on a ``cols x rows`` grid; the cells tile
@@ -593,6 +598,40 @@ def render_weather_html(data: dict) -> str:
         now_frac_pct=round(now_frac * 100, 1),
         footer_right=datetime.now().strftime("%Y-%m-%d %H:%M"),
         **data,
+    )
+
+
+def render_now_playing_html(
+    *,
+    title: str,
+    badge: str = "Now Playing",
+    year: Optional[str] = None,
+    subtitle: Optional[str] = None,
+    credits: Optional[list[dict]] = None,
+    swatches: Optional[list[str]] = None,
+    image_uri: Optional[str] = None,
+) -> str:
+    """Render the film poster card for whatever the media player is showing.
+
+    ``credits`` is ``[{"label": "Directed by", "lines": [...], "css": ...}, ...]``
+    -- built by the mode, since what to credit depends on whether this is a film,
+    an episode or a record. ``swatches`` are ``#rrggbb`` strings from
+    :func:`app.render.swatches.dominant_colors`. Both may be empty, and the
+    header simply carries less.
+
+    Like the turntable card this does not layer on ``base.css``: it is sized
+    viewport-relative so one layout serves both the M5 and E1004 panels.
+    """
+    template = _env().get_template("now_playing.html")
+    return template.render(
+        now_playing_css=_now_playing_css(),
+        title=title,
+        badge=badge,
+        year=year,
+        subtitle=subtitle,
+        credits=credits or [],
+        swatches=swatches or [],
+        image_uri=image_uri,
     )
 
 

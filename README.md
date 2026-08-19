@@ -309,7 +309,8 @@ against that device's stack).
 Sending a plain text message displays that text. Sending a photo displays the
 image (cropped/resized to 400x600).
 
-Built-in modes: `plain_text`, `image`, `qr_code`, `weather`, `now_playing`,
+Built-in modes: `plain_text`, `image`, `qr_code`, `weather`, `now_playing`
+(a poster card for whatever is on the television, see below),
 `turntable` (what's spinning on the record player, see below),
 `random_friends_quote`, `random_office_quote`, `random_scrubs_quote`,
 `random_xkcd`, `favorites` (replays a random picture you starred in the web
@@ -317,6 +318,42 @@ panel), and the artist modes `van_gogh`, `monet`, `caravaggio`, `klimt` (each a
 random, portrait-first public-domain painting by that artist via
 Wikidata/Commons) (plus a placeholder for unknown modes). The mode interface in
 `app/modes/base.py` makes adding new modes straightforward.
+
+### Now Playing
+
+`/mode now_playing` draws whatever is on the television as a printed poster: the
+credits set small across the top, the title beneath them, and the artwork as a
+square filling the bottom three quarters of the panel. Alongside the credits runs
+a strip of the five colours the artwork is mostly made of.
+
+A `media_player` entity reports little more than a title and a thumbnail, so the
+rest comes from TMDB - the year, the director, the writers, the billed cast, and
+artwork at full size (players typically cache a 300px poster, against a 1200px
+square to fill). The square prefers a backdrop still, which crops to a square
+without cutting heads off, and falls back to the theatrical poster.
+
+| Variable | Default | Description |
+| --- | --- | --- |
+| `HOME_ASSISTANT_MEDIA_PLAYER_ENTITY` | *(blank)* | The player to watch. Until it is set the mode shows a hint. |
+| `TMDB_API_KEY` | *(blank)* | A v3 key or a v4 read access token, either as copied from the TMDB API settings page. |
+| `TMDB_LANGUAGE` | `en-US` | Language for titles and credits. |
+| `NOW_PLAYING_POLL_SECONDS` | `20` | How often to check what the player is showing. |
+
+Everything degrades rather than fails. Without a key, or for something TMDB
+cannot identify, the same card renders from what the player itself reported - a
+record played through the same speakers gets its artist and album where a film
+would carry its director and cast. Nothing playing (or the same thing still on)
+returns no content, so the panel holds its frame instead of reflashing.
+
+**Keeping up with the screen.** The panel sleeps for minutes at a time, and
+waking it on every channel change would cost more battery than it is worth. So
+changing what is playing does not push anything to the device: it rebuilds the
+*next* frame, which means whenever the panel does wake it draws what is on now
+rather than what was on when the frame happened to be built. The device's own
+wake schedule is untouched.
+
+The info overlay (date, calendar, weather) is never drawn over this card, whether
+or not `/overlay` is on.
 
 ### Turntable ("Now Spinning")
 

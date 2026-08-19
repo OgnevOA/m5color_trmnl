@@ -59,6 +59,7 @@ class DeviceRuntime:
     dispatcher: Optional[Dispatcher] = None
     bot_task: Optional[asyncio.Task] = None
     monitor_task: Optional[asyncio.Task] = None
+    now_playing_task: Optional[asyncio.Task] = None
 
 
 @dataclass
@@ -103,6 +104,15 @@ async def _start_stack(
         services.attach_worker(worker)
         rt.worker = worker
 
+    # Keeps the queued frame in step with the media player. Independent of the
+    # bot and of the device's wake schedule: it rebuilds what is next, so a
+    # panel waking mid-film shows the film rather than the previous one.
+    if settings.now_playing_configured:
+        rt.now_playing_task = asyncio.create_task(
+            services.run_now_playing_watch(),
+            name=f"now-playing-watch-{settings.device_id}",
+        )
+
     if run_bot and settings.telegram_bot_token:
         bot = Bot(token=settings.telegram_bot_token)
         dispatcher = build_dispatcher(services)
@@ -132,10 +142,11 @@ async def _start_stack(
 
 async def _stop_stack(rt: DeviceRuntime) -> None:
     """Tear down one device's background tasks and database connection."""
-    if rt.monitor_task is not None:
-        rt.monitor_task.cancel()
-        with contextlib.suppress(asyncio.CancelledError, Exception):
-            await rt.monitor_task
+    for task in (rt.monitor_task, rt.now_playing_task):
+        if task is not None:
+            task.cancel()
+            with contextlib.suppress(asyncio.CancelledError, Exception):
+                await task
     if rt.bot_task is not None and rt.dispatcher is not None:
         with contextlib.suppress(Exception):
             await rt.dispatcher.stop_polling()
