@@ -53,8 +53,15 @@ _SAMPLE = 12
 #: Concurrent thumbnail measurements. The asset CDN rate-limits bursts.
 _MEASURE_CONCURRENCY = 4
 
-#: APOD entries have to be downloaded whole to be measured, so far fewer.
-_APOD_SAMPLE = 6
+#: APOD entries have to be downloaded whole to be measured, so far fewer. The
+#: batch they are drawn from is much larger, though, and costs one request, so
+#: the sample is the only thing worth economizing on.
+_APOD_SAMPLE = 8
+
+#: Long side under which a picture is not worth showing when a bigger one is on
+#: offer. APOD ran at 640x480 well into the 2000s, and a quarter of the panel's
+#: resolution stretched over all of it reads as soft even after dithering.
+_MIN_LONG_SIDE = 900
 
 #: Ceiling on a single downloaded image. Some archive originals are hundreds of
 #: megabytes of scanned film, which is orders of magnitude past anything a
@@ -82,6 +89,32 @@ def _shorten(text: str, limit: int = _TITLE_MAX) -> str:
     if len(text) <= limit:
         return text
     return text[:limit].rsplit(" ", 1)[0].rstrip(" ,;:-") + "\u2026"
+
+
+def _https(url: Optional[str]) -> Optional[str]:
+    """Upgrade an archive URL to https.
+
+    The search API hands out ``http://`` asset URLs and the CDN then 301s every
+    one of them to ``https://``. The shared client does not follow redirects, so
+    left alone each of these is not a wasted round trip but a hard failure.
+    """
+    if url and url.startswith("http://"):
+        return "https://" + url[len("http://") :]
+    return url
+
+
+def _human_title(title: Optional[str]) -> Optional[str]:
+    """A title worth printing, or ``None`` if it is really an asset identifier.
+
+    Part of the archive is captioned with the filename an image was ingested
+    under -- "GSFC_20170331_2017-9420_050", "ksc-81pc-137", "iss038e017409" --
+    which tells a reader nothing. Callers fall back to the topic name, on the
+    grounds that "Webb" beats a barcode.
+    """
+    text = re.sub(r"\s+", " ", title or "").strip()
+    if not text or (" " not in text and any(ch.isdigit() for ch in text)):
+        return None
+    return text
 
 
 def _year_of(date: Optional[str]) -> Optional[int]:
@@ -112,7 +145,9 @@ async def _download(ctx: ModeContext, url: str, cap: int = _MAX_IMAGE_BYTES) -> 
     """
     chunks: list[bytes] = []
     total = 0
-    async with ctx.http.stream("GET", url, timeout=_TIMEOUT) as resp:
+    async with ctx.http.stream(
+        "GET", _https(url), timeout=_TIMEOUT, follow_redirects=True
+    ) as resp:
         resp.raise_for_status()
         async for chunk in resp.aiter_bytes():
             total += len(chunk)
@@ -178,7 +213,7 @@ class NasaArchiveMode(Mode):
 
             return ContentItem(
                 kind=ContentKind.image,
-                title=_caption(chosen["title"], chosen["year"]),
+                title=_caption(chosen["title"] or self.topic_label, chosen["year"]),
                 image_bytes=await _download(ctx, url),
             )
         except Exception as exc:
@@ -241,7 +276,7 @@ class NasaArchiveMode(Mode):
         return await collage.fetch_tile(
             url,
             lambda target: _download(ctx, target),
-            title=_shorten(candidate["title"], 60),
+            title=_shorten(candidate["title"] or self.topic_label, 60),
             year=candidate["year"],
         )
 
@@ -284,6 +319,7 @@ class NasaArchiveMode(Mode):
                 "page": page,
             },
             timeout=_TIMEOUT,
+            follow_redirects=True,
         )
         resp.raise_for_status()
         return resp.json()
@@ -334,7 +370,9 @@ class NasaArchiveMode(Mode):
         thumbnail, and the download is capped regardless.
         """
         try:
-            resp = await ctx.http.get(chosen["href"], timeout=_TIMEOUT)
+            resp = await ctx.http.get(
+                chosen["href"], timeout=_TIMEOUT, follow_redirects=True
+            )
             resp.raise_for_status()
             hrefs = _manifest_hrefs(resp.json())
         except Exception as exc:
@@ -367,11 +405,15 @@ def _manifest_hrefs(payload: Any) -> list[str]:
     envelope. Both are accepted so the caller need not care which it hit.
     """
     if isinstance(payload, list):
-        return [str(href) for href in payload if isinstance(href, str)]
-    if isinstance(payload, dict):
+        hrefs = [href for href in payload if isinstance(href, str)]
+    elif isinstance(payload, dict):
         items = (payload.get("collection") or {}).get("items") or []
-        return [str(i.get("href")) for i in items if isinstance(i, dict) and i.get("href")]
-    return []
+        hrefs = [
+            str(i.get("href")) for i in items if isinstance(i, dict) and i.get("href")
+        ]
+    else:
+        return []
+    return [_https(href) for href in hrefs]
 
 
 def _parse_items(payload: dict) -> list[dict]:
@@ -384,16 +426,15 @@ def _parse_items(payload: dict) -> list[dict]:
         thumb = next(
             (link.get("href") for link in links if link.get("href")), None
         )
-        title = str(data.get("title") or "").strip()
-        if not thumb or not title:
+        if not thumb:
             continue
         out.append(
             {
                 "nasa_id": data.get("nasa_id"),
-                "title": title,
+                "title": _human_title(data.get("title")),
                 "year": _year_of(data.get("date_created")),
-                "thumb": thumb,
-                "href": item.get("href"),
+                "thumb": _https(thumb),
+                "href": _https(item.get("href")),
             }
         )
     return out
@@ -434,7 +475,14 @@ class ApodMode(Mode):
             if not measured:
                 raise ValueError("no downloadable entries")
 
-            chosen = _prefer_portrait(measured)
+            # Same "prefer, don't require" rule as orientation: a small picture
+            # beats no picture, but loses to any big one in the batch.
+            big = [
+                entry
+                for entry in measured
+                if max(entry["width"], entry["height"]) >= _MIN_LONG_SIDE
+            ]
+            chosen = _prefer_portrait(big or measured)
             return ContentItem(
                 kind=ContentKind.image,
                 title=self._title_of(chosen),
@@ -498,6 +546,7 @@ class ApodMode(Mode):
             _APOD_URL,
             params={"api_key": key, "count": self.BATCH, "thumbs": "true"},
             timeout=_TIMEOUT,
+            follow_redirects=True,
         )
         resp.raise_for_status()
         payload = resp.json()

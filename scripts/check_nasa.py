@@ -24,7 +24,11 @@ from app.modes import nasa
 from app.modes.base import ContentKind, ModeContext
 from app.modes.nasa import ApodMode, NasaHubbleMode
 
-ASSETS = "https://images-assets.nasa.gov/image"
+#: The archive hands out plain-http asset URLs, exactly as the live API does.
+#: The stub 301s them, and the client below does not follow redirects -- which
+#: is how the real deployment is wired, and how this went unnoticed at first.
+ASSETS = "http://images-assets.nasa.gov/image"
+ASSETS_SECURE = "https://images-assets.nasa.gov/image"
 
 #: Shapes the stub serves, by asset id: portrait, landscape, square.
 SHAPES = {
@@ -33,6 +37,7 @@ SHAPES = {
     "wide-1": (1600, 900),
     "wide-2": (1920, 1080),
     "square": (1000, 1000),
+    "small-tall": (480, 640),
 }
 
 #: Every URL the run fetched, so the checks can assert on rendition choice.
@@ -71,6 +76,11 @@ def handler(request: httpx.Request) -> httpx.Response:
     url = str(request.url)
     calls.append(url)
 
+    if url.startswith("http://"):
+        return httpx.Response(
+            301, headers={"location": "https://" + url[len("http://") :]}
+        )
+
     if "images-api.nasa.gov/search" in url:
         return httpx.Response(200, json=search_page(list(SHAPES)))
 
@@ -84,7 +94,7 @@ def handler(request: httpx.Request) -> httpx.Response:
             200, json=[f"{ASSETS}/{asset}/{asset}~{r}.jpg" for r in renditions]
         )
 
-    if url.startswith(ASSETS):
+    if url.startswith(ASSETS_SECURE):
         asset = url.rsplit("/", 2)[1]
         return httpx.Response(200, content=png(*SHAPES[asset]))
 
@@ -113,6 +123,13 @@ APOD_BATCH = [
         "date": "2023-05-04",
     },
     {
+        # Portrait, but a 1990s-sized one: outranked by any full-size entry.
+        "media_type": "image",
+        "title": "Early Days of the Picture of the Day",
+        "url": "https://apod.example/small-tall.jpg",
+        "date": "1997-02-11",
+    },
+    {
         "media_type": "image",
         "title": "The Pillars, Standing Tall",
         "url": "https://apod.example/tall-1.jpg",
@@ -125,10 +142,20 @@ APOD_BATCH = [
 
 
 def client() -> httpx.AsyncClient:
-    """A fresh stub, with an empty page cache and call log behind it."""
+    """A fresh stub, with an empty page cache and call log behind it.
+
+    Redirects are deliberately not followed, matching the shared client the
+    modes are actually handed at runtime.
+    """
     nasa._pages_cache.clear()
     calls.clear()
     return httpx.AsyncClient(transport=httpx.MockTransport(handler))
+
+
+def assert_no_redirects() -> None:
+    """Nothing should have been requested over plain http."""
+    insecure = [c for c in calls if c.startswith("http://")]
+    assert not insecure, insecure
 
 
 SETTINGS = Settings(nasa_api_key="key")
@@ -143,6 +170,10 @@ def ctx(http: httpx.AsyncClient) -> ModeContext:
 # --------------------------------------------------------------------------- #
 def check_helpers() -> None:
     """Captions, years and rendition URLs."""
+    assert nasa._https(f"{ASSETS}/a/a~large.jpg") == f"{ASSETS_SECURE}/a/a~large.jpg"
+    assert nasa._https("https://x/y") == "https://x/y"
+    assert nasa._https(None) is None
+
     assert nasa._caption("Apollo 17 liftoff", 1972) == "Apollo 17 liftoff (1972)"
     assert nasa._caption("Untitled", None) == "Untitled"
     # NASA titles run to whole sentences; the overlay has one line for them.
@@ -152,6 +183,14 @@ def check_helpers() -> None:
 
     assert nasa._year_of("1972-12-07T00:00:00Z") == 1972
     assert nasa._year_of(None) is None
+
+    # Ingest filenames are not captions; real titles survive untouched.
+    assert nasa._human_title("GSFC_20170331_2017-9420_050") is None
+    assert nasa._human_title("ksc-81pc-137") is None
+    assert nasa._human_title("iss038e017409") is None
+    assert nasa._human_title("  ") is None
+    assert nasa._human_title("Apollo 11 Lunar Module") == "Apollo 11 Lunar Module"
+    assert nasa._human_title("Skylab") == "Skylab"
 
     thumb = f"{ASSETS}/as11/as11~thumb.jpg"
     assert nasa._rendition_from(thumb, "large") == f"{ASSETS}/as11/as11~large.jpg"
@@ -205,6 +244,7 @@ async def check_archive_picks_portrait() -> None:
     # never ~medium or ~thumb as the frame itself.
     drawn = calls[-1]
     assert "~large." in drawn or ("tall-2" in drawn and "~orig." in drawn), drawn
+    assert_no_redirects()
 
 
 async def check_archive_page_cache() -> None:
@@ -231,6 +271,24 @@ async def check_archive_collage() -> None:
     # up one manifest at a time.
     assert any("~medium." in c for c in calls), calls
     assert not any("collection.json" in c for c in calls), calls
+    assert_no_redirects()
+
+
+async def check_machine_title_fallback() -> None:
+    """An item titled with its ingest filename is captioned with the topic."""
+
+    def stub(request: httpx.Request) -> httpx.Response:
+        if "images-api.nasa.gov/search" in str(request.url):
+            page = search_page(["tall-1"], total=100)
+            page["collection"]["items"][0]["data"][0]["title"] = "GSFC_2017_9420_050"
+            return httpx.Response(200, json=page)
+        return handler(request)
+
+    nasa._pages_cache.clear()
+    async with httpx.AsyncClient(transport=httpx.MockTransport(stub)) as http:
+        item = await NasaHubbleMode().generate(ctx(http))
+    assert item.kind is ContentKind.image, item
+    assert item.title == "Hubble (1972)", item.title
 
 
 async def check_archive_failure() -> None:
@@ -265,8 +323,10 @@ async def check_apod() -> None:
         # fetched; that stub is 800x1200.
         assert img.size == (800, 1200), img.size
 
-    # Videos and entries without a picture are never candidates.
+    # Videos and entries without a picture are never candidates, and a portrait
+    # too small for the panel loses to a full-size one.
     assert not any("youtube" in c for c in calls), calls
+    assert "Early Days" not in item.title, item.title
 
 
 async def check_apod_keeps_measured_bytes() -> None:
@@ -297,6 +357,7 @@ async def main() -> None:
     await check_archive_picks_portrait()
     await check_archive_page_cache()
     await check_archive_collage()
+    await check_machine_title_fallback()
     await check_archive_failure()
     await check_apod()
     await check_apod_keeps_measured_bytes()
