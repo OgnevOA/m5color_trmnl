@@ -19,8 +19,9 @@ class FavoritesMode(Mode):
     description = "Randomly display pictures you have favorited."
     #: Periodic: pick a fresh random favorite on each refill.
     periodic = True
-    #: Favorites are photos/artwork (continuous tone) -> dither for quality.
-    epd_mode = "quality"
+    #: Favorites are dithered server-side to the exact panel palette, so the
+    #: device just packs them nearest-color (no second on-panel dither).
+    epd_mode = "fastest"
 
     async def generate(self, ctx: ModeContext) -> Optional[ContentItem]:
         # Reached only when there are no favorites yet (Services short-circuits

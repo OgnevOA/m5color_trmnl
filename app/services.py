@@ -675,7 +675,13 @@ class Services:
         await queue_service.mark_displayed(
             self.db, self.settings.device_id, chosen.image_id
         )
-        return self._draw_response(chosen.image_id, plan.next_wake_seconds)
+        # Photos are already dithered to the panel's inks. Without the mode's hint
+        # the M5 falls back to "quality" and dithers them again, adding specks.
+        return self._draw_response(
+            chosen.image_id,
+            plan.next_wake_seconds,
+            epd_mode=get_mode("image").epd_mode,
+        )
 
     def _image_url(self, image_id: str) -> str:
         return f"/api/device/{self.settings.device_id}/image/{image_id}"
@@ -735,7 +741,7 @@ class Services:
         if self.settings.device_type == "e1004":
             from .render import e1004
 
-            data = e1004.frame_to_png(data)
+            data = e1004.preview_png(data)
         return data, image_id
 
     async def _resolve_current_rendered(self):
@@ -792,7 +798,7 @@ class Services:
         if self.settings.device_type == "e1004":
             from .render import e1004
 
-            data = e1004.frame_to_png(data)
+            data = e1004.preview_png(data)
         return data, rendered.image_id
 
     # ------------------------------------------------------------------ #

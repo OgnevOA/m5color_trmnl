@@ -25,3 +25,11 @@ web/dist/
 
 # Planning artifact (not part of the deliverable repo)
 plan.md
+
+# Calibration photos carry GPS coordinates
+tmp/calibration/*.DNG
+tmp/calibration/*.dng
+tmp/calibration/*.HEIC
+tmp/calibration/*.heic
+tmp/calibration/*.JP*G
+tmp/calibration/*.jp*g

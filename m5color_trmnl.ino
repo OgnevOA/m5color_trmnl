@@ -21,6 +21,11 @@
  * Libraries (install via Library Manager or PlatformIO):
  *   - M5Unified  (https://github.com/m5stack/M5Unified)
  *   - M5GFX      (https://github.com/m5stack/M5GFX)
+ *       Needs a one-line patch, redone after every M5GFX update: in
+ *       src/lgfx/v1/panel/Panel_ED2208.cpp, _turn_on_display(), change the
+ *       _wait_busy() after DISPLAY_REFRESH to _wait_busy(60000). In a cold room
+ *       a refresh takes ~25 s, and at the stock 20 s limit the driver powers
+ *       the panel off before it has finished.
  *   - ArduinoJson
  *
  * Arduino IDE board: "M5PaperColor" (or generic ESP32-S3, PSRAM enabled).
@@ -71,7 +76,7 @@
 // the sketch itself can be shared without leaking credentials.
 #include "secrets.h"
 
-static const char *FIRMWARE_VERSION = "0.4.1";
+static const char *FIRMWARE_VERSION = "0.4.2";
 
 // ===========================================================================
 // Tunables

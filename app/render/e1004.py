@@ -23,7 +23,7 @@ import io
 
 import epaper_dithering as epd
 import numpy as np
-from PIL import Image, ImageOps
+from PIL import Image, ImageFilter, ImageOps
 
 from .image_ops import _flatten_alpha, auto_orient
 
@@ -34,29 +34,60 @@ E1004_SIZE = (E1004_WIDTH, E1004_HEIGHT)
 #: Size of the packed full-frame buffer the device expects (960000 bytes).
 FRAME_BYTES = E1004_WIDTH * E1004_HEIGHT // 2
 
-# Representative Spectra-6 RGB values to dither against. These are the same
-# reference primaries used by the M5 ED2208 panel (both are E Ink Spectra 6),
-# paired with the GxEPD2 color7 index that the T133A01 driver expects in its
-# 4bpp framebuffer. TODO: photograph the actual E1004 panel and calibrate these
-# RGB values for the best perceptual match (the GxEPD2 index column stays put).
+# What each ink looks like on this panel, paired with the GxEPD2 color7 index
+# that the T133A01 driver expects in its 4bpp framebuffer. Measured from a photo
+# of the panel beside a ColorChecker, relative to the panel's own white and black
+# (which is why those two stay at 255 and 0). Blue matters most: the generic
+# Spectra-6 table has it as violet, and the green added to cancel violet that
+# isn't there turned every gray teal.
 #   name -> (RGB, GxEPD2 color7 index)
 _PALETTE: dict[str, tuple[tuple[int, int, int], int]] = {
     "black": ((0, 0, 0), 0),
     "white": ((255, 255, 255), 1),
-    "green": ((67, 138, 28), 2),
-    "blue": ((100, 64, 255), 3),
-    "red": ((191, 0, 0), 4),
-    "yellow": ((255, 243, 56), 5),
+    "green": ((45, 145, 86), 2),
+    "blue": ((0, 95, 212), 3),
+    "red": ((200, 0, 0), 4),
+    "yellow": ((255, 250, 0), 5),
 }
 
+#: How this panel blends neighbouring dots, measured off the same photo: half
+#: black, half white gives about a third of white's light. The ditherer averages
+#: sRGB codes, so it counts on a fifth and prints everything too light. Handing
+#: it light ** (1 / _DOT_BLEND) instead makes its averages match the panel.
+#: Lower prints darker; 2.2 is about the same as no correction.
+_DOT_BLEND = 1.5
+
+
+def _to_blend(code: int) -> int:
+    """An sRGB code (0-255) re-expressed in the space the panel blends dots in."""
+    c = code / 255
+    light = c / 12.92 if c <= 0.04045 else ((c + 0.055) / 1.055) ** 2.4
+    return round(255 * light ** (1 / _DOT_BLEND))
+
+
+def _from_blend(code: int) -> int:
+    """Inverse of :func:`_to_blend`."""
+    light = (code / 255) ** _DOT_BLEND
+    c = light * 12.92 if light <= 0.0031308 else 1.055 * light ** (1 / 2.4) - 0.055
+    return round(255 * c)
+
+
+_TO_BLEND = [_to_blend(code) for code in range(256)]
+_FROM_BLEND = [_from_blend(code) for code in range(256)]
+
+# The ditherer maps pure primaries (255,0,0 and so on) to inks by position, so
+# the colors have to follow the scheme's own order or those inks get swapped.
 _COLOR_PALETTE = epd.ColorPalette(
-    colors={name: rgb for name, (rgb, _idx) in _PALETTE.items()},
+    colors={
+        name: tuple(_TO_BLEND[c] for c in _PALETTE[name][0])
+        for name in epd.ColorScheme.BWGBRY.palette.colors
+    },
     accent="red",
     scheme=epd.ColorScheme.BWGBRY,
 )
 
 #: GxEPD2 color7 nibble index -> RGB, for decoding a packed frame back to an
-#: image (e.g. Telegram previews). Unmapped nibbles fall back to white.
+#: image. Unmapped nibbles fall back to white.
 _INDEX_TO_RGB = {idx: rgb for _name, (rgb, idx) in _PALETTE.items()}
 
 
@@ -77,7 +108,9 @@ def _gxepd2_lut(p_img: Image.Image) -> np.ndarray:
     white (1), which is the panel's safe "no ink" state.
     """
     palette = p_img.getpalette() or []
-    rgb_to_idx = {rgb: idx for _name, (rgb, idx) in _PALETTE.items()}
+    rgb_to_idx = {
+        rgb: _PALETTE[name][1] for name, rgb in _COLOR_PALETTE.colors.items()
+    }
     lut = np.ones(256, dtype=np.uint8)  # default -> white
     for i in range(min(256, len(palette) // 3)):
         rgb = (palette[i * 3], palette[i * 3 + 1], palette[i * 3 + 2])
@@ -104,13 +137,8 @@ def pack_p_image(p_img: Image.Image) -> bytes:
     return data
 
 
-def frame_to_png(frame: bytes) -> bytes:
-    """Decode a packed E1004 frame buffer back into a PNG (for previews).
-
-    Reverses :func:`pack_p_image`: unpacks the 4bpp GxEPD2 nibbles to a
-    1200x1600 RGB image using the panel palette and encodes it as PNG. This is
-    display-only (Telegram preview); the device never needs it.
-    """
+def _unpack(frame: bytes) -> Image.Image:
+    """Reverse :func:`pack_p_image`: a 1200x1600 RGB image, one pixel per dot."""
     if len(frame) != FRAME_BYTES:
         raise ValueError(f"expected {FRAME_BYTES} bytes, got {len(frame)}")
 
@@ -124,10 +152,26 @@ def frame_to_png(frame: bytes) -> bytes:
     lut = np.full((16, 3), 255, dtype=np.uint8)  # default -> white
     for idx, rgb in _INDEX_TO_RGB.items():
         lut[idx] = rgb
-    rgb = lut[nibbles]  # (H, W, 3)
+    return Image.fromarray(lut[nibbles])  # (H, W, 3)
 
+
+def frame_to_png(frame: bytes) -> bytes:
+    """Decode a packed E1004 frame buffer back into a PNG, dot for dot."""
     buf = io.BytesIO()
-    Image.fromarray(rgb, "RGB").save(buf, format="PNG")
+    _unpack(frame).save(buf, format="PNG")
+    return buf.getvalue()
+
+
+def preview_png(frame: bytes) -> bytes:
+    """A packed frame as it looks on the wall, for the web and Telegram previews.
+
+    Shrinking the raw dots would average their sRGB codes and come out darker
+    than the panel, so they are blended the panel's way first.
+    """
+    dots = _unpack(frame).point(_TO_BLEND * 3)
+    seen = dots.filter(ImageFilter.GaussianBlur(2)).reduce(2).point(_FROM_BLEND * 3)
+    buf = io.BytesIO()
+    seen.save(buf, format="PNG")
     return buf.getvalue()
 
 
@@ -140,13 +184,13 @@ def render_e1004_frame(
 ) -> bytes:
     """Full pipeline: raw image bytes -> 960000-byte E1004 frame buffer.
 
-    Runs one gamma-aware (linear-light + OKLab) error-diffusion pass to the
-    Spectra-6 palette, then packs to the driver's GxEPD2 4bpp nibble layout.
+    Runs one error-diffusion pass to the panel's measured inks, corrected for
+    how its dots blend, then packs to the driver's GxEPD2 4bpp nibble layout.
     """
     img = Image.open(io.BytesIO(data))
     img = auto_orient(img, auto_rotate=auto_rotate)  # E1004 is portrait, like M5
     fitted = _fit_cover(img, background)
     dithered = epd.dither_image(
-        fitted, _COLOR_PALETTE, mode=mode, serpentine=True
+        fitted.point(_TO_BLEND * 3), _COLOR_PALETTE, mode=mode, serpentine=True
     )
     return pack_p_image(dithered)
